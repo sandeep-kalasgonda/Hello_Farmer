@@ -75,142 +75,177 @@ class _RegisterScreenState extends State<RegisterScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
-      body: SafeArea(
-        child: Center(
-          child: FadeTransition(
-            opacity: _fadeAnimation,
-            child: SlideTransition(
-              position: _slideAnimation,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Card(
-                  elevation: 8,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Colors.green[700]!, Colors.green[400]!],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Logo/Icon
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.1),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Icon(Icons.agriculture, size: 60, color: Colors.green[700]),
                   ),
-                  child: Padding(
+                  const SizedBox(height: 32),
+                  const Text(
+                    'Create Account',
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Start your farming journey',
+                    style: TextStyle(fontSize: 16, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 48),
+                  
+                  // Register Form Card
+                  Container(
                     padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.1),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
                     child: Form(
                       key: _formKey,
                       child: Column(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          ScaleTransition(
-                            scale: _scaleAnimation,
-                            child: Column(
-                              children: [
-                                const Text(
-                                  "Create Account 🌱",
-                                  style: TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  "Start your journey with us",
-                                  style: TextStyle(color: Colors.grey),
-                                ),
-                                const SizedBox(height: 20),
-                                Text(
-                                  '''"$_currentQuote"''',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontStyle: FontStyle.italic,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 30),
-
                           TextFormField(
                             decoration: InputDecoration(
-                              labelText: "Email",
-                              prefixIcon: const Icon(Icons.email),
+                              labelText: 'Email',
+                              prefixIcon: Icon(Icons.email_outlined, color: Colors.green[700]),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.grey[300]!),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.green[700]!, width: 2),
                               ),
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Enter an email' : null,
+                            validator: (val) => val!.isEmpty ? 'Enter an email' : null,
                             onChanged: (val) => setState(() => email = val),
                           ),
-
-                          const SizedBox(height: 20),
-
+                          const SizedBox(height: 16),
                           TextFormField(
                             keyboardType: TextInputType.phone,
                             decoration: InputDecoration(
-                              labelText: "Mobile Number",
-                              prefixIcon: const Icon(Icons.phone),
+                              labelText: 'Mobile Number',
+                              prefixIcon: Icon(Icons.phone_outlined, color: Colors.green[700]),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.grey[300]!),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.green[700]!, width: 2),
                               ),
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Enter a mobile number' : null,
+                            validator: (val) => val!.isEmpty ? 'Enter mobile number' : null,
                             onChanged: (val) => setState(() => mobileNumber = val),
                           ),
-
-                          const SizedBox(height: 20),
-
+                          const SizedBox(height: 16),
                           TextFormField(
                             obscureText: true,
                             decoration: InputDecoration(
-                              labelText: "Password",
-                              prefixIcon: const Icon(Icons.lock),
+                              labelText: 'Password',
+                              prefixIcon: Icon(Icons.lock_outline, color: Colors.green[700]),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.grey[300]!),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.green[700]!, width: 2),
                               ),
                             ),
-                            validator: (val) => val!.length < 6
-                                ? 'Password must be at least 6 characters'
-                                : null,
+                            validator: (val) => val!.length < 6 ? 'Password must be 6+ characters' : null,
                             onChanged: (val) => setState(() => password = val),
                           ),
-
-                          const SizedBox(height: 20),
-
+                          const SizedBox(height: 16),
                           TextFormField(
                             obscureText: true,
                             decoration: InputDecoration(
-                              labelText: "Confirm Password",
-                              prefixIcon: const Icon(Icons.lock_outline),
+                              labelText: 'Confirm Password',
+                              prefixIcon: Icon(Icons.lock_outline, color: Colors.green[700]),
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.grey[300]!),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: Colors.green[700]!, width: 2),
                               ),
                             ),
-                            validator: (val) =>
-                                val != password ? 'Passwords do not match' : null,
+                            validator: (val) => val != password ? 'Passwords do not match' : null,
                             onChanged: (val) => setState(() => confirmPassword = val),
                           ),
-
-                          const SizedBox(height: 25),
-
+                          if (error.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Text(error, style: const TextStyle(color: Colors.red)),
+                            ),
+                          const SizedBox(height: 24),
                           SizedBox(
                             width: double.infinity,
-                            height: 50,
+                            height: 56,
                             child: ElevatedButton(
                               style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.green[700],
+                                foregroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
+                                elevation: 0,
                               ),
                               onPressed: loading
                                   ? null
                                   : () async {
                                       if (_formKey.currentState!.validate()) {
                                         setState(() => loading = true);
-
-                                        dynamic result = await _auth
-                                            .registerWithEmailAndPassword(
-                                                email, password, mobileNumber);
-
+                                        dynamic result = await _auth.registerWithEmailAndPassword(email, password, mobileNumber);
                                         if (result == null && mounted) {
                                           setState(() {
                                             error = 'Please supply a valid email';
@@ -221,30 +256,22 @@ class _RegisterScreenState extends State<RegisterScreen>
                                     },
                               child: loading
                                   ? const CircularProgressIndicator(color: Colors.white)
-                                  : const Text("Register", style: TextStyle(fontSize: 18)),
-                            ),
-                          ),
-
-                          if (error.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 15),
-                              child: Text(error, style: const TextStyle(color: Colors.red)),
-                            ),
-
-                          const SizedBox(height: 20),
-
-                          TextButton(
-                            onPressed: () => widget.toggleView(),
-                            child: const Text(
-                              "Already have an account? Sign In",
-                              style: TextStyle(fontSize: 15),
+                                  : const Text('Register', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                ),
+                  const SizedBox(height: 24),
+                  TextButton(
+                    onPressed: () => widget.toggleView(),
+                    child: const Text(
+                      'Already have an account? Sign In',
+                      style: TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

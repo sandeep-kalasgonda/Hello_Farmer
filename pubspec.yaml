@@ -12,18 +12,27 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
-  # Updated Firebase versions for compatibility
+  # Firebase
   firebase_core: ^2.32.0 
   firebase_auth: ^4.20.0
   cloud_firestore: ^4.17.5
   
+  # State Management & Services
   provider: ^6.1.1
-  permission_handler: ^11.0.1
+  http: ^1.1.0
+  intl: ^0.18.1
+  shared_preferences: ^2.2.2
+  rxdart: ^0.27.7
+
+  # Maps & Location
   google_maps_flutter: ^2.5.0
   geolocator: ^10.1.0
   maps_toolkit: ^3.0.0
   geocoding: ^2.1.0
-  http: ^1.1.0
+  permission_handler: ^11.0.1
+  url_launcher: ^6.2.1
+  google_sign_in: ^6.1.5
+  flutter_polyline_points: ^2.0.0
 
 dev_dependencies:
   flutter_test:

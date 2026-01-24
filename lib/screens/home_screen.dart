@@ -1,19 +1,28 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:hello_farmer/screens/profile_screen.dart';
-import 'package:hello_farmer/services/auth_service.dart';
-import 'package:hello_farmer/widgets/map_widget.dart';
-import 'package:hello_farmer/widgets/nearby_card.dart';
-import 'package:hello_farmer/widgets/service_card.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:maps_toolkit/maps_toolkit.dart' as maps_toolkit;
 import 'package:geocoding/geocoding.dart';
+import 'package:hello_farmer/models/user.dart';
+import 'package:hello_farmer/screens/my_bookings_screen.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'package:hello_farmer/models/tractor.dart';
+import 'package:hello_farmer/screens/profile_screen.dart';
+import 'package:hello_farmer/screens/tractor_detail_screen.dart';
+import 'package:hello_farmer/services/auth_service.dart';
+import 'package:hello_farmer/services/database.dart';
+import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/screens/add_sample_data_screen.dart';
+import 'package:hello_farmer/screens/service_selection_screen.dart';
+import 'package:hello_farmer/utils/translations.dart';
 
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key, required this.title});
-
   final String title;
 
   @override
@@ -22,331 +31,720 @@ class MyHomePage extends StatefulWidget {
 
 class _MyHomePageState extends State<MyHomePage> {
   final AuthService _auth = AuthService();
-  final GlobalKey<MapWidgetState> _mapKey = GlobalKey();
+  final DatabaseService _db = DatabaseService();
+  final Completer<GoogleMapController> _controller = Completer();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  // State for polygon drawing
-  final Set<Polygon> _polygons = {};
-  final Set<Marker> _markers = {};
-  final List<LatLng> _polygonLatLngs = [];
-  bool _isDrawingPolygon = false;
-  double _calculatedArea = 0.0;
-
-  // State for reverse geocoding
-  String _currentAddress = "Getting location...";
+  Set<Marker> _tractorMarkers = {};
+  String _currentAddress = "Fetching location...";
+  List<Tractor> _tractors = [];
+  List<Tractor> _nearbyTractors = [];
+  Tractor? _selectedTractor;
+  Position? _currentPosition;
+  BitmapDescriptor? _tractorIcon;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _requestLocationPermission();
+    _createTractorIcon();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _requestLocationPermission());
+  }
+
+  Future<void> _createTractorIcon() async {
+    final icon = await _createMarkerIcon();
+    setState(() {
+      _tractorIcon = icon;
     });
   }
 
+  Future<BitmapDescriptor> _createMarkerIcon() async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    const size = 120.0;
+
+    final paint = Paint()..color = Colors.white;
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, paint);
+
+    final borderPaint = Paint()
+      ..color = const Color(0xFF2E7D32)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4;
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2 - 2, borderPaint);
+
+    final textPainter = TextPainter(textDirection: TextDirection.ltr);
+    textPainter.text = const TextSpan(
+      text: '🚜',
+      style: TextStyle(fontSize: 60),
+    );
+    textPainter.layout();
+    textPainter.paint(
+      canvas,
+      Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2),
+    );
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(size.toInt(), size.toInt());
+    final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+    final buffer = byteData!.buffer.asUint8List();
+    
+    return BitmapDescriptor.fromBytes(buffer);
+  }
+
   Future<void> _requestLocationPermission() async {
-    var status = await Permission.location.status;
+    final status = await Permission.location.request();
     if (status.isGranted) {
       _goToCurrentUserLocation();
-    } else {
-      var result = await Permission.location.request();
-      if (result.isGranted) {
-        _goToCurrentUserLocation();
-      }
     }
   }
 
   Future<void> _goToCurrentUserLocation() async {
     try {
-      Position position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high);
-      _getAddressFromLatLng(position); // Get address from location
-      _mapKey.currentState?.goToCurrentUserLocation();
-    } catch (e) {
-      print("Error getting location: $e");
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+
+      setState(() {
+        _currentPosition = position;
+      });
+
+      final address = await _getAddressFromLatLng(position.latitude, position.longitude);
+
+      if (!mounted) return;
+
+      setState(() {
+        _currentAddress = address ?? "Address not found";
+      });
+
+      final GoogleMapController controller = await _controller.future;
+      controller.animateCamera(CameraUpdate.newCameraPosition(
+        CameraPosition(
+          target: LatLng(position.latitude, position.longitude),
+          zoom: 14.0,
+        ),
+      ));
+
+      _updateNearbyTractors();
+    } catch (_) {
       setState(() {
         _currentAddress = "Could not get location";
       });
     }
   }
 
-  Future<void> _getAddressFromLatLng(Position position) async {
+  Map<String, double> _tractorDistances = {};
+
+  void _updateNearbyTractors() {
+    if (_currentPosition == null) return;
+
+    final tractorsWithDistance = _tractors.map((tractor) {
+      final distance = Geolocator.distanceBetween(
+        _currentPosition!.latitude,
+        _currentPosition!.longitude,
+        tractor.location.latitude,
+        tractor.location.longitude,
+      );
+      return {'tractor': tractor, 'distance': distance};
+    }).toList();
+
+    tractorsWithDistance.sort((a, b) => (a['distance'] as double).compareTo(b['distance'] as double));
+
+    setState(() {
+      _nearbyTractors = tractorsWithDistance.take(5).map((e) => e['tractor'] as Tractor).toList();
+      _tractorDistances = Map.fromEntries(
+        tractorsWithDistance.map((e) => MapEntry((e['tractor'] as Tractor).id, e['distance'] as double)),
+      );
+    });
+  }
+
+  Future<String?> _getAddressFromLatLng(double lat, double lng) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(
-        position.latitude,
-        position.longitude,
-      );
-
+      final placemarks = await placemarkFromCoordinates(lat, lng);
       if (placemarks.isNotEmpty) {
-        Placemark place = placemarks[0];
-        // Construct a readable address. Village name could be in several fields.
-        setState(() {
-          _currentAddress = "${place.street}, ${place.subLocality}, ${place.locality}";
-        });
-      } else {
-        setState(() {
-          _currentAddress = "Address not found";
-        });
+        final p = placemarks.first;
+        return [p.street, p.subLocality, p.locality]
+            .where((e) => e != null && e!.isNotEmpty)
+            .join(', ');
       }
-    } catch (e) {
-      print("Error getting address: $e");
-      setState(() {
-        _currentAddress = "Could not get address";
-      });
-    }
-  }
-
-  void _toggleDrawingMode() {
-    setState(() {
-      _isDrawingPolygon = !_isDrawingPolygon;
-      if (!_isDrawingPolygon) {
-        _clearPolygon();
-      }
-    });
-  }
-
-  void _onMapTapped(LatLng point) {
-    if (_isDrawingPolygon) {
-      setState(() {
-        _polygonLatLngs.add(point);
-        _updatePolygonAndMarkers();
-      });
-    }
-  }
-
-  void _updatePolygonAndMarkers() {
-    _polygons.clear();
-    _markers.clear();
-
-    for (int i = 0; i < _polygonLatLngs.length; i++) {
-      _markers.add(Marker(
-        markerId: MarkerId(i.toString()),
-        position: _polygonLatLngs[i],
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
-      ));
-    }
-
-    if (_polygonLatLngs.length > 1) {
-      _polygons.add(
-        Polygon(
-          polygonId: const PolygonId('field'),
-          points: _polygonLatLngs,
-          strokeWidth: 2,
-          strokeColor: Colors.orange,
-          fillColor: Colors.orange.withOpacity(0.3),
-        ),
-      );
-    }
-    _calculateArea();
-  }
-
-  void _clearPolygon() {
-    setState(() {
-      _polygonLatLngs.clear();
-      _polygons.clear();
-      _markers.clear();
-      _calculatedArea = 0.0;
-    });
-  }
-
-  void _calculateArea() {
-    if (_polygonLatLngs.length > 2) {
-      final points = _polygonLatLngs
-          .map((p) => maps_toolkit.LatLng(p.latitude, p.longitude))
-          .toList();
-      final double areaInMeters = maps_toolkit.SphericalUtil.computeArea(points).toDouble();
-      _calculatedArea = areaInMeters / 4046.86;
-    } else {
-      _calculatedArea = 0.0;
-    }
-    setState(() {});
+    } catch (_) {}
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
+    final user = Provider.of<CustomUser?>(context);
+
     return Scaffold(
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
-        title: Text(
-          widget.title,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(
-              _isDrawingPolygon ? Icons.edit_off : Icons.edit,
-              color: _isDrawingPolygon ? Colors.green : Colors.black87,
-            ),
-            tooltip: 'Draw Polygon',
-            onPressed: _toggleDrawingMode,
-          ),
-          IconButton(
-            icon: const Icon(Icons.person_outline),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const ProfileScreen()),
+      key: _scaffoldKey,
+      drawer: _buildDrawer(context, user),
+      body: Stack(
+        children: [
+          StreamBuilder<List<Tractor>>(
+            stream: _db.tractors,
+            builder: (context, snapshot) {
+              if (snapshot.hasData) {
+                _tractors = snapshot.data!;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _updateNearbyTractors();
+                });
+                _tractorMarkers = _tractors
+                    .map((t) => Marker(
+                          markerId: MarkerId(t.id),
+                          position: LatLng(t.location.latitude, t.location.longitude),
+                          icon: _tractorIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+                          infoWindow: InfoWindow(title: t.name, snippet: '₹${t.pricePerHour.toStringAsFixed(0)}/hr'),
+                          onTap: () => setState(() => _selectedTractor = t),
+                        ))
+                    .toSet();
+              }
+
+              return GoogleMap(
+                mapType: MapType.normal,
+                initialCameraPosition: const CameraPosition(
+                  target: LatLng(28.6139, 77.2090),
+                  zoom: 12,
+                ),
+                onMapCreated: (GoogleMapController controller) {
+                  _controller.complete(controller);
+                },
+                myLocationEnabled: true,
+                myLocationButtonEnabled: false,
+                zoomControlsEnabled: false,
+                markers: _tractorMarkers,
               );
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () async {
-              await _auth.signOut();
-            },
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          MapWidget(
-            key: _mapKey,
-            polygons: _isDrawingPolygon ? _polygons : const {},
-            markers: _isDrawingPolygon ? _markers : const {},
-            onMapTapped: _onMapTapped,
-          ),
-          if (!_isDrawingPolygon)
-            Positioned(
-              bottom: MediaQuery.of(context).size.height * 0.3 + 10,
-              left: 10,
-              right: 10,
-              child: Card(
-                elevation: 4,
-                child: Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Text(
-                    _currentAddress,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                  ),
-                ),
-              ),
-            ),
-          if (_isDrawingPolygon)
-            Positioned(
-              top: 10,
-              left: 10,
-              right: 10,
-              child: Card(
-                elevation: 4,
-                child: Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Area: ${_calculatedArea.toStringAsFixed(3)} acres',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.red),
-                        onPressed: _clearPolygon,
-                        tooltip: 'Clear Polygon',
-                      )
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          DraggableScrollableSheet(
-            initialChildSize: 0.3,
-            minChildSize: 0.15,
-            maxChildSize: 0.6,
-            builder: (BuildContext context, ScrollController scrollController) {
-              return Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(20),
-                    topRight: Radius.circular(20),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.2),
-                      blurRadius: 10,
-                    ),
-                  ],
-                ),
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: Colors.grey[300],
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      "Choose Your Service",
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 15),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: const [
-                        ServiceCard(
-                          icon: Icons.agriculture,
-                          label: "Rent Tractor",
-                          color: Colors.green,
-                        ),
-                        ServiceCard(
-                          icon: Icons.build,
-                          label: "Book Service",
-                          color: Colors.blue,
-                        ),
-                        ServiceCard(
-                          icon: Icons.shopping_cart,
-                          label: "Buy Tools",
-                          color: Colors.orange,
+          
+          // Top Bar
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Container(
+                    margin: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.1),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 30),
-                    const Text(
-                      "Nearby Services",
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.menu),
+                          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                        ),
+                        Expanded(
+                          child: Text(
+                            _currentAddress,
+                            style: const TextStyle(fontSize: 16),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.search, color: Colors.grey),
+                      ],
                     ),
-                    const SizedBox(height: 15),
-                    const NearbyCard(
-                      title: "Tractor - John Deere",
-                      subtitle: "2.4 km away",
-                      price: "₹500/hr",
-                      imageUrl: "https://picsum.photos/100",
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Consumer<LanguageService>(
+                      builder: (context, lang, _) {
+                        return ElevatedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const ServiceSelectionScreen()),
+                          ),
+                          icon: const Icon(Icons.add_circle_outline),
+                          label: Text(tr('book_service', lang.locale.languageCode)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.green[700],
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(double.infinity, 48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        );
+                      },
                     ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Bottom Sheet
+          DraggableScrollableSheet(
+            initialChildSize: 0.35,
+            minChildSize: 0.35,
+            maxChildSize: 0.85,
+            builder: (context, scrollController) {
+              return Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 10,
+                      offset: Offset(0, -2),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
                     const SizedBox(height: 12),
-                    const NearbyCard(
-                      title: "Tiller Machine",
-                      subtitle: "1.1 km away",
-                      price: "₹300/hr",
-                      imageUrl: "https://picsum.photos/101",
+                    Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    const NearbyCard(
-                      title: "Harvester",
-                      subtitle: "3.0 km away",
-                      price: "₹1200/hr",
-                      imageUrl: "https://picsum.photos/102",
+                    const SizedBox(height: 16),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Consumer<LanguageService>(
+                        builder: (context, lang, _) {
+                          return Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                tr('available_tractors', lang.locale.languageCode),
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                '${_nearbyTractors.length} nearby',
+                                style: TextStyle(color: Colors.grey[600]),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Expanded(
+                      child: _nearbyTractors.isEmpty
+                          ? _buildEmptyState()
+                          : ListView.builder(
+                              controller: scrollController,
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              itemCount: _nearbyTractors.length,
+                              itemBuilder: (context, index) {
+                                final tractor = _nearbyTractors[index];
+                                return _buildTractorCard(tractor, user!);
+                              },
+                            ),
                     ),
                   ],
                 ),
               );
             },
           ),
+
+          // Floating Action Button
+          Positioned(
+            bottom: MediaQuery.of(context).size.height * 0.4,
+            right: 16,
+            child: FloatingActionButton(
+              onPressed: _goToCurrentUserLocation,
+              backgroundColor: Colors.white,
+              child: const Icon(Icons.my_location, color: Colors.black),
+            ),
+          ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          _mapKey.currentState?.goToCurrentUserLocation();
-        },
-        child: const Icon(Icons.my_location),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.agriculture_outlined, size: 40, color: Colors.grey[400]),
+            const SizedBox(height: 8),
+            Text(
+              'No tractors available',
+              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AddSampleDataScreen()),
+              ),
+              child: const Text('Add Sample Data', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildTractorCard(Tractor tractor, CustomUser user) {
+    final distance = _tractorDistances[tractor.id];
+    final distanceText = distance != null ? '${(distance / 1000).toStringAsFixed(1)} km' : '';
+    final eta = distance != null ? '${(distance / 1000 / 30 * 60).toInt()} min' : '';
+
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ServiceSelectionScreen()),
+      ),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.06),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 70,
+              height: 70,
+              decoration: BoxDecoration(
+                color: Colors.green[50],
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(
+                  tractor.imageUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Icon(
+                    Icons.agriculture,
+                    color: Colors.green[700],
+                    size: 36,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tractor.name,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (distance != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.green[50],
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            distanceText,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.green[700],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.star, size: 15, color: Colors.amber[700]),
+                      const SizedBox(width: 4),
+                      Text(
+                        tractor.rating.toStringAsFixed(1),
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '• ${tractor.type}${eta.isNotEmpty ? ' • $eta away' : ''}',
+                          style: TextStyle(color: Colors.grey[600], fontSize: 13),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(
+                        '₹${tractor.pricePerHour.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey[900],
+                          fontSize: 18,
+                        ),
+                      ),
+                      Text(
+                        '/hr',
+                        style: TextStyle(
+                          color: Colors.grey[600],
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDrawer(BuildContext context, CustomUser? user) {
+    final lang = Provider.of<LanguageService>(context, listen: false);
+    final langCode = lang.locale.languageCode;
+    final firebaseUser = FirebaseAuth.instance.currentUser;
+    final displayName = user?.name ?? user?.email?.split('@')[0] ?? firebaseUser?.email?.split('@')[0] ?? 'User';
+    final displayEmail = user?.phone ?? user?.email ?? firebaseUser?.email ?? '';
+
+    return Drawer(
+      child: Column(
+        children: [
+          DrawerHeader(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.green[700]!, Colors.green[500]!],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 32,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    displayName.isNotEmpty ? displayName.substring(0, 1).toUpperCase() : 'U',
+                    style: TextStyle(color: Colors.green[700], fontSize: 32, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        displayName,
+                        style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        displayEmail,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ListTile(
+            leading: Icon(Icons.event_note, color: Colors.green[700]),
+            title: Text(tr('my_bookings', langCode)),
+            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+            onTap: () {
+              Navigator.pop(context);
+              if (user != null) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => MyBookingsScreen(user: user)));
+              }
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.person, color: Colors.green[700]),
+            title: Text(tr('profile', langCode)),
+            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.language, color: Colors.green[700]),
+            title: Text(tr('select_language', langCode)),
+            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+            onTap: () {
+              Navigator.pop(context);
+              _showLanguageDialog(context);
+            },
+          ),
+          const Spacer(),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.logout, color: Colors.red),
+            title: Text(tr('logout', langCode)),
+            onTap: () {
+              Navigator.pop(context);
+              _auth.signOut();
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  void _showProfileMenu(BuildContext context, CustomUser? user) {
+    final lang = Provider.of<LanguageService>(context, listen: false);
+    final langCode = lang.locale.languageCode;
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // User Profile Header
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 32,
+                  backgroundColor: Colors.green[700],
+                  child: Text(
+                    user?.name?.substring(0, 1).toUpperCase() ?? user?.email?.substring(0, 1).toUpperCase() ?? 'U',
+                    style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.name ?? user?.email?.split('@')[0] ?? 'User',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        user?.phone ?? user?.email ?? '',
+                        style: TextStyle(color: Colors.grey[600], fontSize: 14),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Divider(color: Colors.grey[300]),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: Icon(Icons.event_note, color: Colors.green[700]),
+              title: Text(tr('my_bookings', langCode)),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () {
+                Navigator.pop(context);
+                if (user != null) {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => MyBookingsScreen(user: user)));
+                }
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.language, color: Colors.green[700]),
+              title: Text(tr('select_language', langCode)),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () {
+                Navigator.pop(context);
+                _showLanguageDialog(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: Text(tr('logout', langCode), style: const TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(context);
+                _auth.signOut();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showLanguageDialog(BuildContext context) {
+    final lang = Provider.of<LanguageService>(context, listen: false);
+    final currentLang = lang.locale.languageCode;
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('select_language', currentLang)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _languageOption(context, 'en', tr('english', currentLang), currentLang),
+            _languageOption(context, 'hi', tr('hindi', currentLang), currentLang),
+            _languageOption(context, 'mr', tr('marathi', currentLang), currentLang),
+            _languageOption(context, 'kn', tr('kannada', currentLang), currentLang),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _languageOption(BuildContext context, String code, String name, String currentLang) {
+    final lang = Provider.of<LanguageService>(context, listen: false);
+    final isSelected = currentLang == code;
+
+    return ListTile(
+      title: Text(name),
+      trailing: isSelected ? const Icon(Icons.check, color: Colors.green) : null,
+      onTap: () {
+        lang.setLanguage(code);
+        Navigator.pop(context);
+      },
     );
   }
 }

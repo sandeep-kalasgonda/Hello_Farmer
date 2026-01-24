@@ -4,6 +4,7 @@ import 'package:hello_farmer/firebase_options.dart';
 import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/screens/splash_screen.dart';
 import 'package:hello_farmer/services/auth_service.dart';
+import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/wrapper.dart';
 import 'package:provider/provider.dart';
 
@@ -20,17 +21,27 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamProvider<CustomUser?>.value(
-      value: AuthService().user,
-      initialData: null,
-      child: MaterialApp(
-        title: 'Hello Farmer',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.green),
-          useMaterial3: true,
+    return MultiProvider(
+      providers: [
+        StreamProvider<CustomUser?>.value(
+          value: AuthService().user,
+          initialData: null,
         ),
-        debugShowCheckedModeBanner: false,
-        home: SplashScreen(),
+        ChangeNotifierProvider(create: (_) => LanguageService()..loadLanguage()),
+      ],
+      child: Consumer<LanguageService>(
+        builder: (context, languageService, _) {
+          return MaterialApp(
+            title: 'Hello Farmer',
+            locale: languageService.locale,
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(seedColor: Colors.green),
+              useMaterial3: true,
+            ),
+            debugShowCheckedModeBanner: false,
+            home: SplashScreen(),
+          );
+        },
       ),
     );
   }

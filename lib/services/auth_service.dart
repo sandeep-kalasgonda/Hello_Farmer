@@ -1,18 +1,38 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:hello_farmer/models/user.dart';
-import 'package:hello_farmer/services/database.dart';
+import 'package:hello_farmer/constants/app_constants.dart';
+import 'package:hello_farmer/enums/user_role.dart';
+import 'package:rxdart/rxdart.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
+  final GoogleSignIn _googleSignIn = GoogleSignIn();
 
   // Create user object based on FirebaseUser
   CustomUser? _userFromFirebaseUser(User? user) {
     return user != null ? CustomUser(uid: user.uid) : null;
   }
 
-  // Auth change user stream
+  // Auth change user stream with Firestore data
   Stream<CustomUser?> get user {
-    return _auth.authStateChanges().map(_userFromFirebaseUser);
+    return _auth.authStateChanges().switchMap((User? firebaseUser) {
+      if (firebaseUser == null) {
+        return Stream.value(null);
+      }
+
+      return FirebaseFirestore.instance
+          .collection(AppConstants.usersCollection)
+          .doc(firebaseUser.uid)
+          .snapshots()
+          .map((doc) {
+        if (doc.exists && doc.data() != null) {
+          return CustomUser.fromMap(doc.data()!, firebaseUser.uid);
+        }
+        return CustomUser(uid: firebaseUser.uid);
+      });
+    });
   }
 
   // Sign in with email and password
@@ -36,8 +56,15 @@ class AuthService {
       User? user = result.user;
 
       if (user != null) {
-        // create a new document for the user with the uid
-        await DatabaseService(uid: user.uid).updateUserData(mobileNumber);
+        await FirebaseFirestore.instance
+            .collection(AppConstants.usersCollection)
+            .doc(user.uid)
+            .set({
+          AppConstants.userEmailField: email,
+          AppConstants.userPhoneField: mobileNumber,
+          'roleSelected': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
       }
 
       return _userFromFirebaseUser(user);
@@ -49,9 +76,109 @@ class AuthService {
   // Sign out
   Future<void> signOut() async {
     try {
+      await _googleSignIn.signOut();
       return await _auth.signOut();
     } catch (e) {
       return;
+    }
+  }
+
+  // Sign in with Google
+  Future<CustomUser?> signInWithGoogle() async {
+    try {
+      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) return null;
+
+      final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      UserCredential result = await _auth.signInWithCredential(credential);
+      User? user = result.user;
+
+      if (user != null) {
+        final userDoc = await FirebaseFirestore.instance
+            .collection(AppConstants.usersCollection)
+            .doc(user.uid)
+            .get();
+
+        if (!userDoc.exists) {
+          await FirebaseFirestore.instance
+              .collection(AppConstants.usersCollection)
+              .doc(user.uid)
+              .set({
+            AppConstants.userEmailField: user.email,
+            'name': user.displayName,
+            AppConstants.userPhoneField: user.phoneNumber,
+            'roleSelected': false,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
+      return _userFromFirebaseUser(user);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Send OTP to phone
+  Future<void> verifyPhoneNumber({
+    required String phoneNumber,
+    required Function(String) onCodeSent,
+    required Function(String) onError,
+    required Function(PhoneAuthCredential) onAutoVerify,
+  }) async {
+    await _auth.verifyPhoneNumber(
+      phoneNumber: phoneNumber,
+      timeout: const Duration(seconds: 60),
+      verificationCompleted: (PhoneAuthCredential credential) async {
+        onAutoVerify(credential);
+      },
+      verificationFailed: (FirebaseAuthException e) {
+        onError(e.message ?? 'Verification failed');
+      },
+      codeSent: (String verificationId, int? resendToken) {
+        onCodeSent(verificationId);
+      },
+      codeAutoRetrievalTimeout: (String verificationId) {},
+    );
+  }
+
+  // Verify OTP and sign in
+  Future<CustomUser?> signInWithOTP(String verificationId, String smsCode) async {
+    try {
+      PhoneAuthCredential credential = PhoneAuthProvider.credential(
+        verificationId: verificationId,
+        smsCode: smsCode,
+      );
+
+      UserCredential result = await _auth.signInWithCredential(credential);
+      User? user = result.user;
+
+      if (user != null) {
+        final userDoc = await FirebaseFirestore.instance
+            .collection(AppConstants.usersCollection)
+            .doc(user.uid)
+            .get();
+
+        if (!userDoc.exists) {
+          await FirebaseFirestore.instance
+              .collection(AppConstants.usersCollection)
+              .doc(user.uid)
+              .set({
+            AppConstants.userPhoneField: user.phoneNumber,
+            'roleSelected': false,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
+      return _userFromFirebaseUser(user);
+    } catch (e) {
+      return null;
     }
   }
 }

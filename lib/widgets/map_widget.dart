@@ -4,14 +4,14 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 class MapWidget extends StatefulWidget {
-  final Set<Polygon> polygons;
   final Set<Marker> markers;
+  final Set<Polygon> polygons;
   final Function(LatLng) onMapTapped;
 
   const MapWidget({
     super.key,
-    required this.polygons,
     required this.markers,
+    required this.polygons,
     required this.onMapTapped,
   });
 
@@ -46,16 +46,16 @@ class MapWidgetState extends State<MapWidget> {
   @override
   Widget build(BuildContext context) {
     return GoogleMap(
-      mapType: MapType.hybrid, // Set to hybrid view
+      mapType: MapType.hybrid, 
       initialCameraPosition: _kGooglePlex,
       onMapCreated: (GoogleMapController controller) {
         _controller.complete(controller);
       },
       myLocationEnabled: true,
       myLocationButtonEnabled: false,
-      padding: const EdgeInsets.only(bottom: 250),
+      padding: const EdgeInsets.only(bottom: 80), // Adjust padding for FAB
+      markers: widget.markers, 
       polygons: widget.polygons,
-      markers: widget.markers, // Add markers to the map
       onTap: widget.onMapTapped,
     );
   }
