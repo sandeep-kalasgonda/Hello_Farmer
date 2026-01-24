@@ -1,0 +1,44 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:geolocator/geolocator.dart';
+
+class LocationService {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  Future<void> startTracking(String bookingId) async {
+    // Request permission first
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      await Geolocator.requestPermission();
+    }
+
+    // Get current position and update immediately
+    try {
+      final position = await Geolocator.getCurrentPosition();
+      await _firestore.collection('bookings').doc(bookingId).update({
+        'tractorLocation': GeoPoint(position.latitude, position.longitude),
+        'lastLocationUpdate': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      print('Error getting location: $e');
+    }
+
+    // Start continuous tracking
+    const locationSettings = LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 10,
+    );
+
+    Geolocator.getPositionStream(locationSettings: locationSettings).listen((position) {
+      _firestore.collection('bookings').doc(bookingId).update({
+        'tractorLocation': GeoPoint(position.latitude, position.longitude),
+        'lastLocationUpdate': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Future<void> stopTracking(String bookingId) async {
+    await _firestore.collection('bookings').doc(bookingId).update({
+      'tractorLocation': FieldValue.delete(),
+    });
+  }
+}
