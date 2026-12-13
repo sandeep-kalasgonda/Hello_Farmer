@@ -1,35 +1,122 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function bookingPath(bookingId) {
+      return /databases/$(database)/documents/bookings/$(bookingId);
+    }
+
     match /users/{userId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == userId;
     }
-    
+
     match /tractors/{tractorId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      // A farmer may bump the rating fields only together with rating their own completed booking.
+      function isValidRating() {
+        let bookingId = request.resource.data.lastRatedBooking;
+        let before = get(bookingPath(bookingId)).data;
+        let after = getAfter(bookingPath(bookingId)).data;
+        return changedKeys().hasOnly(['ratingSum', 'ratingCount', 'lastRatedBooking'])
+          && before.tractorId == tractorId
+          && before.userId == request.auth.uid
+          && before.status == 'completed'
+          && !('rating' in before)
+          && after.rating is int && after.rating >= 1 && after.rating <= 5
+          && request.resource.data.ratingCount == resource.data.get('ratingCount', 0) + 1
+          && request.resource.data.ratingSum == resource.data.get('ratingSum', 0) + after.rating;
+      }
+
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if signedIn() && (request.auth.uid == resource.data.ownerId || isValidRating());
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+
+      // One doc per booked hour. Creating fails if the hour is already locked, which is
+      // what makes a booking batch all-or-nothing.
+      match /slots/{slotId} {
+        function matchesNewBooking() {
+          let booking = getAfter(bookingPath(request.resource.data.bookingId)).data;
+          return booking.userId == request.auth.uid
+            && booking.tractorId == tractorId
+            && booking.status == 'pending'
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.ownerId == booking.ownerId
+            && request.resource.data.holdUntil == booking.expiresAt;
+        }
+
+        allow read: if signedIn();
+        allow create: if signedIn() && matchesNewBooking();
+        allow update: if signedIn() && (
+          // An unanswered request's hold lapsed, so another farmer may take the hour.
+          (resource.data.holdUntil != null && resource.data.holdUntil < request.time && matchesNewBooking())
+          // The owner accepting makes the lock permanent.
+          || (request.auth.uid == resource.data.ownerId
+              && changedKeys().hasOnly(['holdUntil'])
+              && request.resource.data.holdUntil == null)
+        );
+        allow delete: if signedIn()
+          && (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.ownerId);
+      }
     }
-    
+
+    // Only the farmer and owner of a booking can see it; availability comes from slot docs.
     match /bookings/{bookingId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
-      allow delete: if request.auth != null;
+      function ownerUpdate() {
+        return request.auth.uid == resource.data.ownerId
+          && changedKeys().hasOnly(['status', 'tractorLocation', 'lastLocationUpdate'])
+          && request.resource.data.status in [resource.data.status, 'confirmed', 'cancelled', 'completed'];
+      }
+
+      function farmerUpdate() {
+        return request.auth.uid == resource.data.userId
+          && (
+            (changedKeys().hasOnly(['status']) && request.resource.data.status == 'cancelled')
+            || (changedKeys().hasOnly(['rating', 'review', 'ratedAt'])
+                && resource.data.status == 'completed'
+                && !('rating' in resource.data))
+          );
+      }
+
+      allow read: if signedIn()
+        && (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.ownerId);
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.ownerId
+          == get(/databases/$(database)/documents/tractors/$(request.resource.data.tractorId)).data.ownerId;
+      allow update: if signedIn() && (ownerUpdate() || farmerUpdate());
     }
-    
+
     match /notifications/{notificationId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow create: if signedIn();
+      allow read, update, delete: if signedIn() && request.auth.uid == resource.data.userId;
     }
-    
+
     match /chats/{chatId} {
-      allow read: if request.auth != null && request.auth.uid in resource.data.participants;
-      allow write: if request.auth != null;
-      
+      function chatPath() {
+        return /databases/$(database)/documents/chats/$(chatId);
+      }
+      function isParticipant() {
+        return request.auth.uid in get(chatPath()).data.participants;
+      }
+
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create, update: if signedIn() && request.auth.uid in request.resource.data.participants;
+
       match /messages/{messageId} {
-        allow read: if request.auth != null;
-        allow write: if request.auth != null;
+        // A chat with no parent doc has no messages yet, so reading it reveals nothing.
+        allow read: if signedIn() && (!exists(chatPath()) || isParticipant());
+        allow create: if signedIn() && isParticipant()
+          && request.resource.data.senderId == request.auth.uid;
+        allow update: if signedIn() && isParticipant();
       }
     }
   }

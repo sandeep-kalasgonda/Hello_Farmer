@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:hello_farmer/models/chat_message.dart';
+import 'package:hello_farmer/services/notification_service.dart';
 
 class ChatService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -45,6 +46,17 @@ class ChatService {
       'isRead': false,
       'isDelivered': true,
     });
+
+    // The message is already sent; a failed notification shouldn't surface as a send error.
+    try {
+      await NotificationService().createNotification(
+        userId: receiverId,
+        title: senderName,
+        message: message,
+        type: 'chat',
+        chatId: chatId,
+      );
+    } catch (_) {}
   }
 
   Future<void> markMessagesAsDelivered(String chatId, String currentUserId) async {

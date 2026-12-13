@@ -1,13 +1,75 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
 
-  Stream<QuerySnapshot> getNotifications() {
+  static const _channel = AndroidNotificationChannel(
+    'hello_farmer_updates',
+    'Bookings & messages',
+    description: 'Booking requests, booking updates and chat messages',
+    importance: Importance.high,
+  );
+
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  Future<void>? _initialization;
+
+  /// Chat currently open on screen; its message notifications are suppressed.
+  String? activeChatId;
+
+  bool get supportsSystemNotifications =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// Sets up the notification channel and asks for permission (Android 13+, iOS).
+  Future<void> initialize() {
+    if (!supportsSystemNotifications) return Future.value();
+    return _initialization ??= () async {
+      await _plugin.initialize(const InitializationSettings(
+        android: AndroidInitializationSettings('@drawable/ic_notification'),
+        iOS: DarwinInitializationSettings(),
+      ));
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await android?.createNotificationChannel(_channel);
+      await android?.requestNotificationsPermission();
+    }();
+  }
+
+  Future<void> showSystemNotification({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    await initialize();
+    await _plugin.show(
+      id,
+      title,
+      body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channel.id,
+          _channel.name,
+          channelDescription: _channel.description,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: const Color(0xFF2E7D32),
+          styleInformation: BigTextStyleInformation(body),
+        ),
+        iOS: const DarwinNotificationDetails(),
+      ),
+    );
+  }
+
+  /// Unread notifications for the current user, newest first. Sorted client-side
+  /// so the query doesn't need a composite Firestore index.
+  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> getNotifications() {
     final userId = FirebaseAuth.instance.currentUser?.uid;
     if (userId == null) return const Stream.empty();
 
@@ -15,9 +77,19 @@ class NotificationService {
         .collection('notifications')
         .where('userId', isEqualTo: userId)
         .where('read', isEqualTo: false)
-        .orderBy('createdAt', descending: true)
-        .limit(10)
-        .snapshots();
+        .snapshots()
+        .map((snapshot) {
+      final docs = snapshot.docs.toList();
+      docs.sort((a, b) {
+        final aTime = a.data()['createdAt'] as Timestamp?;
+        final bTime = b.data()['createdAt'] as Timestamp?;
+        // A null createdAt is a just-written doc awaiting its server timestamp.
+        if (aTime == null) return bTime == null ? 0 : -1;
+        if (bTime == null) return 1;
+        return bTime.compareTo(aTime);
+      });
+      return docs;
+    });
   }
 
   Future<void> createNotification({
@@ -26,6 +98,7 @@ class NotificationService {
     required String message,
     required String type,
     String? bookingId,
+    String? chatId,
   }) async {
     await FirebaseFirestore.instance.collection('notifications').add({
       'userId': userId,
@@ -33,6 +106,7 @@ class NotificationService {
       'message': message,
       'type': type,
       'bookingId': bookingId,
+      if (chatId != null) 'chatId': chatId,
       'read': false,
       'createdAt': FieldValue.serverTimestamp(),
     });

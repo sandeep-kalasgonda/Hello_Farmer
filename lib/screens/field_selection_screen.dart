@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:geolocator/geolocator.dart';
@@ -25,12 +26,16 @@ class FieldSelectionScreen extends StatefulWidget {
 class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
   final Completer<GoogleMapController> _controller = Completer();
   final List<LatLng> _polygonPoints = [];
-  final Set<Marker> _markers = {};
-  final Set<Polygon> _polygons = {};
-  final Set<Polyline> _polylines = {};
+  final List<Offset> _strokePoints = [];
   double _areaInAcres = 0.0;
   double _estimatedHours = 0.0;
   bool _isDrawing = false;
+  int? _draggingIndex;
+  LatLng? _draggingPosition;
+
+  // Minimum finger travel (logical px) between captured points, so a traced
+  // boundary becomes a manageable number of draggable vertices.
+  static const double _minStrokeSpacing = 30;
 
   @override
   void initState() {
@@ -58,50 +63,7 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
   void _onMapTapped(LatLng point) {
     setState(() {
       _polygonPoints.add(point);
-      _markers.add(
-        Marker(
-          markerId: MarkerId('point_${_polygonPoints.length}'),
-          position: point,
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
-          infoWindow: InfoWindow(title: 'Point ${_polygonPoints.length}'),
-        ),
-      );
-
-      // Draw lines connecting points
-      if (_polygonPoints.length > 1) {
-        _polylines.clear();
-        _polylines.add(
-          Polyline(
-            polylineId: const PolylineId('boundary'),
-            points: _polygonPoints,
-            color: Colors.green,
-            width: 3,
-            patterns: [PatternItem.dash(20), PatternItem.gap(10)],
-          ),
-        );
-      }
-
-      if (_polygonPoints.length > 2) {
-        _polygons.clear();
-        _polygons.add(
-          Polygon(
-            polygonId: const PolygonId('field'),
-            points: _polygonPoints,
-            fillColor: Colors.green.withOpacity(0.3),
-            strokeColor: Colors.green,
-            strokeWidth: 3,
-          ),
-        );
-
-        // Calculate area
-        final area = maps_toolkit.SphericalUtil.computeArea(
-          _polygonPoints
-              .map((e) => maps_toolkit.LatLng(e.latitude, e.longitude))
-              .toList(),
-        );
-        _areaInAcres = area / 4046.86;
-        _estimatedHours = _areaInAcres * widget.timePerAcre;
-      }
+      _recalculateArea();
     });
   }
 
@@ -109,65 +71,132 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
     if (_polygonPoints.isEmpty) return;
     setState(() {
       _polygonPoints.removeLast();
-      _markers.clear();
-      _polylines.clear();
-      _polygons.clear();
-
-      for (int i = 0; i < _polygonPoints.length; i++) {
-        _markers.add(
-          Marker(
-            markerId: MarkerId('point_${i + 1}'),
-            position: _polygonPoints[i],
-            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
-            infoWindow: InfoWindow(title: 'Point ${i + 1}'),
-          ),
-        );
-      }
-
-      if (_polygonPoints.length > 1) {
-        _polylines.add(
-          Polyline(
-            polylineId: const PolylineId('boundary'),
-            points: _polygonPoints,
-            color: Colors.green,
-            width: 3,
-            patterns: [PatternItem.dash(20), PatternItem.gap(10)],
-          ),
-        );
-      }
-
-      if (_polygonPoints.length > 2) {
-        _polygons.add(
-          Polygon(
-            polygonId: const PolygonId('field'),
-            points: _polygonPoints,
-            fillColor: Colors.green.withOpacity(0.3),
-            strokeColor: Colors.green,
-            strokeWidth: 3,
-          ),
-        );
-        final area = maps_toolkit.SphericalUtil.computeArea(
-          _polygonPoints
-              .map((e) => maps_toolkit.LatLng(e.latitude, e.longitude))
-              .toList(),
-        );
-        _areaInAcres = area / 4046.86;
-        _estimatedHours = _areaInAcres * widget.timePerAcre;
-      } else {
-        _areaInAcres = 0.0;
-        _estimatedHours = 0.0;
-      }
+      _recalculateArea();
     });
   }
 
   void _clearPolygon() {
     setState(() {
       _polygonPoints.clear();
-      _markers.clear();
-      _polygons.clear();
-      _polylines.clear();
+      _recalculateArea();
+    });
+  }
+
+  /// Boundary as currently shown, including a vertex mid-drag.
+  List<LatLng> get _shapePoints {
+    if (_draggingIndex == null) return _polygonPoints;
+    return List.of(_polygonPoints)..[_draggingIndex!] = _draggingPosition!;
+  }
+
+  void _recalculateArea() {
+    final points = _shapePoints;
+    if (points.length > 2) {
+      final area = maps_toolkit.SphericalUtil.computeArea(
+        points.map((e) => maps_toolkit.LatLng(e.latitude, e.longitude)).toList(),
+      );
+      _areaInAcres = area / 4046.86;
+      _estimatedHours = _areaInAcres * widget.timePerAcre;
+    } else {
       _areaInAcres = 0.0;
       _estimatedHours = 0.0;
+    }
+  }
+
+  // Marker positions stay fixed during a drag; updating a marker the native map is
+  // dragging makes it jump, so only the outline follows the finger until release.
+  void _onVertexDrag(int index, LatLng position) {
+    setState(() {
+      _draggingIndex = index;
+      _draggingPosition = position;
+      _recalculateArea();
+    });
+  }
+
+  void _onVertexDragEnd(int index, LatLng position) {
+    setState(() {
+      _polygonPoints[index] = position;
+      _draggingIndex = null;
+      _draggingPosition = null;
+      _recalculateArea();
+    });
+  }
+
+  Set<Marker> get _markers => {
+        for (int i = 0; i < _polygonPoints.length; i++)
+          Marker(
+            markerId: MarkerId('point_${i + 1}'),
+            position: _polygonPoints[i],
+            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+            infoWindow: InfoWindow(title: 'Point ${i + 1}'),
+            draggable: true,
+            onDrag: (position) => _onVertexDrag(i, position),
+            onDragEnd: (position) => _onVertexDragEnd(i, position),
+          ),
+      };
+
+  Set<Polyline> get _polylines {
+    final points = _shapePoints;
+    if (points.length < 2) return {};
+    return {
+      Polyline(
+        polylineId: const PolylineId('boundary'),
+        points: points,
+        color: Colors.green,
+        width: 3,
+        patterns: [PatternItem.dash(20), PatternItem.gap(10)],
+      ),
+    };
+  }
+
+  Set<Polygon> get _polygons {
+    final points = _shapePoints;
+    if (points.length < 3) return {};
+    return {
+      Polygon(
+        polygonId: const PolygonId('field'),
+        points: points,
+        fillColor: Colors.green.withOpacity(0.3),
+        strokeColor: Colors.green,
+        strokeWidth: 3,
+      ),
+    };
+  }
+
+  void _onStrokeStart(DragStartDetails details) {
+    setState(() => _strokePoints
+      ..clear()
+      ..add(details.localPosition));
+  }
+
+  void _onStrokeUpdate(DragUpdateDetails details) {
+    if ((details.localPosition - _strokePoints.last).distance < _minStrokeSpacing) return;
+    setState(() => _strokePoints.add(details.localPosition));
+  }
+
+  Future<void> _onStrokeEnd(DragEndDetails details) async {
+    final stroke = List.of(_strokePoints);
+    if (stroke.length < 3) {
+      setState(() => _strokePoints.clear());
+      return;
+    }
+
+    // Android's map works in physical pixels; iOS and web use logical pixels.
+    final scale = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? MediaQuery.of(context).devicePixelRatio
+        : 1.0;
+    final controller = await _controller.future;
+    final points = await Future.wait(stroke.map((o) => controller.getLatLng(
+          ScreenCoordinate(x: (o.dx * scale).round(), y: (o.dy * scale).round()),
+        )));
+    if (!mounted) return;
+
+    setState(() {
+      _polygonPoints
+        ..clear()
+        ..addAll(points);
+      _strokePoints.clear();
+      _isDrawing = false;
+      _recalculateArea();
     });
   }
 
@@ -204,13 +233,27 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
               zoom: 14,
             ),
             onMapCreated: (controller) => _controller.complete(controller),
-            onTap: _onMapTapped,
+            onTap: _isDrawing ? null : _onMapTapped,
             markers: _markers,
             polygons: _polygons,
             polylines: _polylines,
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
+            scrollGesturesEnabled: !_isDrawing,
+            zoomGesturesEnabled: !_isDrawing,
+            rotateGesturesEnabled: !_isDrawing,
+            tiltGesturesEnabled: !_isDrawing,
           ),
+          if (_isDrawing)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: _onStrokeStart,
+                onPanUpdate: _onStrokeUpdate,
+                onPanEnd: _onStrokeEnd,
+                child: CustomPaint(painter: _StrokePainter(_strokePoints)),
+              ),
+            ),
           Positioned(
             top: 16,
             left: 16,
@@ -221,6 +264,29 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<bool>(
+                        segments: [
+                          ButtonSegment(
+                            value: false,
+                            icon: const Icon(Icons.touch_app),
+                            label: Text(tr('tap_mode', lang)),
+                          ),
+                          ButtonSegment(
+                            value: true,
+                            icon: const Icon(Icons.gesture),
+                            label: Text(tr('draw_mode', lang)),
+                          ),
+                        ],
+                        selected: {_isDrawing},
+                        onSelectionChanged: (selection) => setState(() {
+                          _isDrawing = selection.first;
+                          _strokePoints.clear();
+                        }),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Container(
@@ -229,7 +295,7 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                             color: Colors.green.withOpacity(0.1),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.touch_app, color: Colors.green[700], size: 20),
+                          child: Icon(_isDrawing ? Icons.gesture : Icons.touch_app, color: Colors.green[700], size: 20),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -237,7 +303,14 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                tr('tap_to_add', lang),
+                                tr(
+                                  _isDrawing
+                                      ? 'draw_hint'
+                                      : _polygonPoints.length > 2
+                                          ? 'drag_to_adjust'
+                                          : 'tap_to_add',
+                                  lang,
+                                ),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
                               if (_polygonPoints.isNotEmpty)
@@ -338,4 +411,26 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
       ),
     );
   }
+}
+
+class _StrokePainter extends CustomPainter {
+  final List<Offset> points;
+
+  _StrokePainter(this.points);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) return;
+    final paint = Paint()
+      ..color = Colors.yellowAccent
+      ..strokeWidth = 4
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(Path()..addPolygon(points, false), paint);
+  }
+
+  // The points list is mutated in place, so always repaint.
+  @override
+  bool shouldRepaint(_StrokePainter oldDelegate) => true;
 }

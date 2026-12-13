@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hello_farmer/models/chat_message.dart';
 import 'package:hello_farmer/services/chat_service.dart';
+import 'package:hello_farmer/services/notification_service.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,20 +29,32 @@ class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   late String _chatId;
   String? _otherUserPhone;
+  late String _otherUserName = widget.otherUserName;
 
   @override
   void initState() {
     super.initState();
     _chatId = _chatService.getChatId(widget.currentUserId, widget.otherUserId);
+    NotificationService().activeChatId = _chatId;
     _markMessagesAsDeliveredAndRead();
     _fetchOtherUserPhone();
   }
 
+  @override
+  void dispose() {
+    final notifications = NotificationService();
+    if (notifications.activeChatId == _chatId) notifications.activeChatId = null;
+    _messageController.dispose();
+    super.dispose();
+  }
+
   Future<void> _fetchOtherUserPhone() async {
     final doc = await FirebaseFirestore.instance.collection('users').doc(widget.otherUserId).get();
-    if (doc.exists) {
+    if (doc.exists && mounted) {
       setState(() {
         _otherUserPhone = doc.data()?['phone'] as String?;
+        final name = (doc.data()?['name'] as String?)?.trim();
+        if (name != null && name.isNotEmpty) _otherUserName = name;
       });
     }
   }
@@ -89,27 +102,14 @@ class _ChatScreenState extends State<ChatScreen> {
           icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.otherUserName,
-              style: const TextStyle(color: Colors.black, fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const Text(
-              'Online',
-              style: TextStyle(color: Colors.green, fontSize: 12, fontWeight: FontWeight.w400),
-            ),
-          ],
+        title: Text(
+          _otherUserName,
+          style: const TextStyle(color: Colors.black, fontSize: 18, fontWeight: FontWeight.w600),
         ),
         actions: [
           IconButton(
             icon: const Icon(Icons.call, color: Colors.black),
             onPressed: _makeCall,
-          ),
-          IconButton(
-            icon: const Icon(Icons.more_vert, color: Colors.black),
-            onPressed: () {},
           ),
         ],
       ),

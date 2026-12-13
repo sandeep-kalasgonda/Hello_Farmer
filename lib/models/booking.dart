@@ -12,9 +12,11 @@ class Booking {
   final String status;
   final GeoPoint? fieldLocation;
   final double? fieldSize;
+  final String? serviceType;
   final String? notes;
   final int? rating;
   final String? review;
+  final DateTime? expiresAt;
 
   Booking({
     required this.id,
@@ -28,10 +30,19 @@ class Booking {
     required this.status,
     this.fieldLocation,
     this.fieldSize,
+    this.serviceType,
     this.notes,
     this.rating,
     this.review,
+    this.expiresAt,
   });
+
+  /// A pending request the owner didn't answer in time; its hours are free again.
+  bool isExpiredAt(DateTime now) =>
+      status == 'pending' && expiresAt != null && expiresAt!.isBefore(now);
+
+  /// Status for display, with unanswered requests shown as expired.
+  String displayStatusAt(DateTime now) => isExpiredAt(now) ? 'expired' : status;
 
   factory Booking.fromFirestore(DocumentSnapshot doc) {
     Map<String, dynamic> data = doc.data() as Map<String, dynamic>;
@@ -47,9 +58,11 @@ class Booking {
       status: data['status'] ?? 'pending',
       fieldLocation: data['fieldLocation'],
       fieldSize: data['fieldSize']?.toDouble(),
+      serviceType: data['serviceType'],
       notes: data['notes'],
       rating: data['rating'],
       review: data['review'],
+      expiresAt: (data['expiresAt'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -65,9 +78,11 @@ class Booking {
       'status': status,
       if (fieldLocation != null) 'fieldLocation': fieldLocation,
       if (fieldSize != null) 'fieldSize': fieldSize,
+      if (serviceType != null) 'serviceType': serviceType,
       if (notes != null) 'notes': notes,
       if (rating != null) 'rating': rating,
       if (review != null) 'review': review,
+      if (expiresAt != null) 'expiresAt': Timestamp.fromDate(expiresAt!),
     };
   }
 }

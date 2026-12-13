@@ -19,4 +19,7 @@ class AppConstants {
   // Preferences Keys
   static const String languageKey = 'language';
   static const String currentRoleKey = 'current_role';
+
+  /// Farthest a tractor can be from the farmer (or field) and still be offered.
+  static const double searchRadiusMeters = 50000;
 }

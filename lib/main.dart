@@ -5,6 +5,7 @@ import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/screens/splash_screen.dart';
 import 'package:hello_farmer/services/auth_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/wrapper.dart';
 import 'package:provider/provider.dart';
 
@@ -34,10 +35,7 @@ class MyApp extends StatelessWidget {
           return MaterialApp(
             title: 'Hello Farmer',
             locale: languageService.locale,
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(seedColor: Colors.green),
-              useMaterial3: true,
-            ),
+            theme: AppTheme.light,
             debugShowCheckedModeBanner: false,
             home: SplashScreen(),
           );

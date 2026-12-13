@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:hello_farmer/constants/app_constants.dart';
 import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/services/database.dart';
+import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/screens/tractor_detail_screen.dart';
+import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/ui.dart';
 import 'package:provider/provider.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -24,6 +28,7 @@ class TractorListScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = Provider.of<CustomUser?>(context);
+    final lang = Provider.of<LanguageService>(context).locale.languageCode;
     final db = DatabaseService();
 
     return Scaffold(
@@ -85,40 +90,35 @@ class TractorListScreen extends StatelessWidget {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                  return const Center(child: Text('No tractors available'));
+
+                double distanceTo(Tractor t) => Geolocator.distanceBetween(
+                      fieldLocation.latitude,
+                      fieldLocation.longitude,
+                      t.location.latitude,
+                      t.location.longitude,
+                    );
+
+                final tractors = (snapshot.data ?? [])
+                    .where((t) => t.isAvailable && t.offers(serviceName))
+                    .where((t) => distanceTo(t) <= AppConstants.searchRadiusMeters)
+                    .toList()
+                  ..sort((a, b) => distanceTo(a).compareTo(distanceTo(b)));
+
+                if (tractors.isEmpty) {
+                  return EmptyState(
+                    icon: Icons.agriculture_rounded,
+                    title: tr('no_tractors_for_service', lang),
+                    message: tr('no_tractors_for_service_hint', lang),
+                  );
                 }
 
-                final tractors = snapshot.data!;
-                
-                // Sort by distance from field location
-                tractors.sort((a, b) {
-                  final distA = Geolocator.distanceBetween(
-                    fieldLocation.latitude,
-                    fieldLocation.longitude,
-                    a.location.latitude,
-                    a.location.longitude,
-                  );
-                  final distB = Geolocator.distanceBetween(
-                    fieldLocation.latitude,
-                    fieldLocation.longitude,
-                    b.location.latitude,
-                    b.location.longitude,
-                  );
-                  return distA.compareTo(distB);
-                });
                 return ListView.builder(
                   padding: const EdgeInsets.all(16),
                   itemCount: tractors.length,
                   itemBuilder: (context, index) {
                     final tractor = tractors[index];
-                    final estimatedCost = estimatedHours * tractor.pricePerHour;
-                    final distance = Geolocator.distanceBetween(
-                      fieldLocation.latitude,
-                      fieldLocation.longitude,
-                      tractor.location.latitude,
-                      tractor.location.longitude,
-                    ) / 1000; // Convert to km
+                    final estimatedCost = estimatedHours * tractor.priceFor(serviceName);
+                    final distance = distanceTo(tractor) / 1000; // Convert to km
 
                     return GestureDetector(
                       onTap: () => Navigator.push(
@@ -130,6 +130,7 @@ class TractorListScreen extends StatelessWidget {
                             estimatedHours: estimatedHours,
                             serviceName: serviceName,
                             fieldArea: fieldArea,
+                            fieldLocation: fieldLocation,
                           ),
                         ),
                       ),
@@ -183,20 +184,7 @@ class TractorListScreen extends StatelessWidget {
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         const SizedBox(height: 4),
-                                        Row(
-                                          children: [
-                                            Icon(Icons.star, size: 14, color: Colors.amber[700]),
-                                            const SizedBox(width: 4),
-                                            Flexible(
-                                              child: Text(
-                                                '${tractor.rating.toStringAsFixed(1)} (${tractor.totalBookings})',
-                                                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        RatingLabel(rating: tractor.rating, count: tractor.ratingCount, lang: lang),
                                         const SizedBox(height: 4),
                                         Text(
                                           tractor.type,
@@ -220,7 +208,7 @@ class TractorListScreen extends StatelessWidget {
                                           ],
                                         ),
                                         Text(
-                                          '₹${tractor.pricePerHour.toStringAsFixed(0)}/hr',
+                                          '₹${tractor.priceFor(serviceName).toStringAsFixed(0)}/hr',
                                           style: TextStyle(
                                             fontWeight: FontWeight.bold,
                                             color: Colors.grey[700],

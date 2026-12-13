@@ -35,6 +35,7 @@ class _SplashScreenState extends State<SplashScreen>
 
     // Correct navigation to Wrapper
     Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (BuildContext context) => const Wrapper()),
       );

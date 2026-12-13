@@ -87,35 +87,42 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            children: [
-              const Spacer(),
-              Icon(Icons.person_outline, size: 64, color: Colors.green[700]),
-              const SizedBox(height: 24),
-              const Text('Choose Your Role', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 48),
-              _buildRoleCard(UserRole.farmer, Icons.agriculture, 'I need tractors'),
-              const SizedBox(height: 12),
-              _buildRoleCard(UserRole.owner, Icons.business, 'I own tractors'),
-              const SizedBox(height: 12),
-              _buildRoleCard(UserRole.both, Icons.swap_horiz, 'Both'),
-              const SizedBox(height: 32),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green[700],
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: _selectedRole == null || _loading ? null : _saveRole,
-                  child: _loading ? const CircularProgressIndicator(color: Colors.white) : const Text('Continue', style: TextStyle(fontSize: 16)),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight - 64),
+              child: IntrinsicHeight(
+                child: Column(
+                  children: [
+                    const Spacer(),
+                    Icon(Icons.person_outline, size: 64, color: Colors.green[700]),
+                    const SizedBox(height: 24),
+                    const Text('Choose Your Role', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 48),
+                    _buildRoleCard(UserRole.farmer, Icons.agriculture, 'I need tractors'),
+                    const SizedBox(height: 12),
+                    _buildRoleCard(UserRole.owner, Icons.business, 'I own tractors'),
+                    const SizedBox(height: 12),
+                    _buildRoleCard(UserRole.both, Icons.swap_horiz, 'Both'),
+                    const SizedBox(height: 32),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green[700],
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: _selectedRole == null || _loading ? null : _saveRole,
+                        child: _loading ? const CircularProgressIndicator(color: Colors.white) : const Text('Continue', style: TextStyle(fontSize: 16)),
+                      ),
+                    ),
+                    const Spacer(),
+                  ],
                 ),
               ),
-              const Spacer(),
-            ],
+            ),
           ),
         ),
       ),

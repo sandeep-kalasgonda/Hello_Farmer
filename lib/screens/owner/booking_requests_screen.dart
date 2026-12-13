@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:hello_farmer/models/booking.dart';
+import 'package:hello_farmer/models/user.dart';
+import 'package:hello_farmer/services/booking_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/services/notification_service.dart';
 import 'package:hello_farmer/services/location_service.dart';
@@ -9,41 +11,72 @@ import 'package:hello_farmer/screens/chat_screen.dart';
 import 'package:hello_farmer/screens/tracking_screen.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:hello_farmer/widgets/loading_widget.dart';
+import 'package:hello_farmer/widgets/ui.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 
 class BookingRequestsScreen extends StatelessWidget {
   const BookingRequestsScreen({super.key});
 
-  Future<void> _updateStatus(String bookingId, String status) async {
-    final booking = await FirebaseFirestore.instance.collection('bookings').doc(bookingId).get();
-    final bookingData = booking.data() as Map<String, dynamic>;
-    
-    await FirebaseFirestore.instance
-        .collection('bookings')
-        .doc(bookingId)
-        .update({'status': status});
+  static const _statusTitles = {
+    'confirmed': 'Booking Accepted',
+    'cancelled': 'Booking Rejected',
+    'completed': 'Booking Completed',
+  };
+  static const _statusVerbs = {
+    'confirmed': 'accepted',
+    'cancelled': 'rejected',
+    'completed': 'marked as completed',
+  };
 
-    // Auto-start tracking when booking is confirmed
-    if (status == 'confirmed') {
-      await LocationService().startTracking(bookingId);
+  Future<void> _updateStatus(BuildContext context, Booking booking, String status) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final bookings = BookingService();
+    try {
+      switch (status) {
+        case 'confirmed':
+          await bookings.confirm(booking);
+        case 'cancelled':
+          await bookings.cancel(booking);
+        case 'completed':
+          await bookings.complete(booking);
+      }
+    } on RequestExpiredException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+      return;
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not update booking: $e')));
+      return;
     }
 
-    // Send notification to farmer
-    final statusText = status == 'confirmed' ? 'accepted' : 'rejected';
-    await NotificationService().createNotification(
-      userId: bookingData['userId'],
-      title: 'Booking ${status == 'confirmed' ? 'Accepted' : 'Rejected'}',
-      message: 'Your booking for ${bookingData['tractorName']} has been $statusText',
-      type: 'booking_$status',
-      bookingId: bookingId,
-    );
+    // Tracking and notifications are best-effort; the status change already succeeded.
+    try {
+      if (status == 'confirmed') {
+        await LocationService().startTracking(booking.id);
+      } else if (status == 'completed') {
+        await LocationService().stopTracking(booking.id);
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Location tracking unavailable: $e')));
+    }
+
+    try {
+      await NotificationService().createNotification(
+        userId: booking.userId,
+        title: _statusTitles[status]!,
+        message: 'Your booking for ${booking.tractorName} has been ${_statusVerbs[status]}',
+        type: 'booking_$status',
+        bookingId: booking.id,
+      );
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
     final lang = Provider.of<LanguageService>(context).locale.languageCode;
     final userId = FirebaseAuth.instance.currentUser?.uid;
+    final me = Provider.of<CustomUser?>(context);
+    final myName = (me?.name?.trim().isNotEmpty ?? false) ? me!.name!.trim() : 'Owner';
 
     return Scaffold(
       backgroundColor: Colors.grey[50],
@@ -97,21 +130,12 @@ class BookingRequestsScreen extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(data['tractorName'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: isPending ? Colors.orange[100] : Colors.blue[100],
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              tr(data['status'], lang),
-                              style: TextStyle(
-                                color: isPending ? Colors.orange[900] : Colors.blue[900],
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
+                          Expanded(
+                            child: Text(data['tractorName'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                          ),
+                          StatusPill(
+                            status: Booking.fromFirestore(booking).displayStatusAt(DateTime.now()),
+                            lang: lang,
                           ),
                         ],
                       ),
@@ -128,7 +152,7 @@ class BookingRequestsScreen extends StatelessWidget {
                           children: [
                             Expanded(
                               child: OutlinedButton(
-                                onPressed: () => _updateStatus(booking.id, 'cancelled'),
+                                onPressed: () => _updateStatus(context, Booking.fromFirestore(booking), 'cancelled'),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.red,
                                   side: const BorderSide(color: Colors.red),
@@ -140,7 +164,7 @@ class BookingRequestsScreen extends StatelessWidget {
                             const SizedBox(width: 8),
                             Expanded(
                               child: ElevatedButton(
-                                onPressed: () => _updateStatus(booking.id, 'confirmed'),
+                                onPressed: () => _updateStatus(context, Booking.fromFirestore(booking), 'confirmed'),
                                 style: ElevatedButton.styleFrom(
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
@@ -184,7 +208,7 @@ class BookingRequestsScreen extends StatelessWidget {
                                           fieldSize: (data['fieldSize'] ?? 0).toDouble(),
                                         ),
                                         currentUserId: userId ?? '',
-                                        currentUserName: 'Owner',
+                                        currentUserName: myName,
                                       ),
                                     ),
                                   );
@@ -202,9 +226,9 @@ class BookingRequestsScreen extends StatelessWidget {
                                   MaterialPageRoute(
                                     builder: (_) => ChatScreen(
                                       currentUserId: userId ?? '',
-                                      currentUserName: 'Owner',
+                                      currentUserName: myName,
                                       otherUserId: data['userId'] ?? '',
-                                      otherUserName: 'Farmer',
+                                      otherUserName: tr('farmer', lang),
                                     ),
                                   ),
                                 ),
@@ -214,6 +238,18 @@ class BookingRequestsScreen extends StatelessWidget {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: () => _updateStatus(context, Booking.fromFirestore(booking), 'completed'),
+                            icon: const Icon(Icons.task_alt),
+                            label: const Text('Mark Completed'),
+                            style: ElevatedButton.styleFrom(
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
                         ),
                       ],
                     ],

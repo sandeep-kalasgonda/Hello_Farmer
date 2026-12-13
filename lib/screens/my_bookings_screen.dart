@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/models/user.dart';
+import 'package:hello_farmer/services/booking_service.dart';
 import 'package:hello_farmer/services/database.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:hello_farmer/widgets/loading_widget.dart';
+import 'package:hello_farmer/widgets/ui.dart';
 import 'package:hello_farmer/screens/tracking_screen.dart';
 import 'package:hello_farmer/screens/chat_screen.dart';
 import 'package:intl/intl.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 
 class MyBookingsScreen extends StatelessWidget {
@@ -75,14 +77,17 @@ class MyBookingsScreen extends StatelessWidget {
             itemCount: bookings.length,
             itemBuilder: (context, index) {
               final booking = bookings[index];
-              final statusColor = booking.status == 'confirmed'
+              final displayStatus = booking.displayStatusAt(DateTime.now());
+              final statusColor = displayStatus == 'confirmed'
                   ? Colors.green
-                  : booking.status == 'completed'
+                  : displayStatus == 'completed'
                       ? Colors.blue
-                      : booking.status == 'cancelled'
+                      : displayStatus == 'cancelled'
                           ? Colors.red
-                          : Colors.orange;
-              final canCancel = booking.status == 'pending' || booking.status == 'confirmed';
+                          : displayStatus == 'expired'
+                              ? Colors.grey
+                              : Colors.orange;
+              final canCancel = displayStatus == 'pending' || displayStatus == 'confirmed';
 
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -123,22 +128,7 @@ class MyBookingsScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: statusColor.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              tr(booking.status, lang).toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: statusColor,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
+                          StatusPill(status: displayStatus, lang: lang),
                         ],
                       ),
                       const SizedBox(height: 16),
@@ -179,6 +169,31 @@ class MyBookingsScreen extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (booking.status == 'completed') ...[
+                        const SizedBox(height: 12),
+                        if (booking.rating != null)
+                          Row(
+                            children: [
+                              for (var i = 1; i <= 5; i++)
+                                Icon(
+                                  i <= booking.rating! ? Icons.star_rounded : Icons.star_outline_rounded,
+                                  color: AppColors.accent,
+                                  size: 20,
+                                ),
+                              const SizedBox(width: 8),
+                              Text(tr('thanks_for_rating', lang), style: Theme.of(context).textTheme.bodySmall),
+                            ],
+                          )
+                        else
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => _showRatingSheet(context, booking, lang),
+                              icon: const Icon(Icons.star_outline_rounded, color: AppColors.accent),
+                              label: Text(tr('rate_this_job', lang)),
+                            ),
+                          ),
+                      ],
                       if (canCancel) ...[
                         const SizedBox(height: 16),
                         Row(
@@ -252,6 +267,71 @@ class MyBookingsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _showRatingSheet(BuildContext context, Booking booking, String lang) async {
+    var stars = 0;
+    final reviewController = TextEditingController();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 24, 20, 20 + MediaQuery.of(sheetContext).viewInsets.bottom),
+        child: StatefulBuilder(
+          builder: (context, setSheetState) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(tr('rate_this_job', lang), style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(booking.tractorName, style: Theme.of(context).textTheme.bodyMedium),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 1; i <= 5; i++)
+                    IconButton(
+                      iconSize: 40,
+                      onPressed: () => setSheetState(() => stars = i),
+                      icon: Icon(
+                        i <= stars ? Icons.star_rounded : Icons.star_outline_rounded,
+                        color: AppColors.accent,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reviewController,
+                maxLines: 3,
+                maxLength: 300,
+                decoration: InputDecoration(hintText: tr('review_hint', lang)),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: stars == 0 ? null : () => Navigator.pop(context, true),
+                  child: Text(tr('submit', lang)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (submitted == true) {
+      try {
+        await BookingService().rate(booking, stars, reviewController.text);
+        messenger.showSnackBar(SnackBar(content: Text(tr('thanks_for_rating', lang))));
+      } catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text('Could not save rating: $e')));
+      }
+    }
+    reviewController.dispose();
+  }
+
   Future<void> _cancelBooking(BuildContext context, Booking booking, String lang) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -275,10 +355,7 @@ class MyBookingsScreen extends StatelessWidget {
     if (confirmed != true) return;
 
     try {
-      await FirebaseFirestore.instance
-          .collection('bookings')
-          .doc(booking.id)
-          .update({'status': 'cancelled'});
+      await BookingService().cancel(booking);
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

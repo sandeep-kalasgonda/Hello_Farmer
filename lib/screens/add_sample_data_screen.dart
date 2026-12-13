@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,8 @@ class AddSampleDataScreen extends StatelessWidget {
 
   Future<void> _addSampleTractors(BuildContext context) async {
     try {
+      // The tester owns the samples so they can accept their own test bookings.
+      final ownerId = FirebaseAuth.instance.currentUser!.uid;
       final tractors = [
         {
           'name': 'John Deere 5050D',
@@ -17,7 +20,7 @@ class AddSampleDataScreen extends StatelessWidget {
           'pricePerHour': 500.0,
           'location': const GeoPoint(28.6139, 77.2090),
           'imageUrl': 'https://images.unsplash.com/photo-1625246333195-78d9c38ad449?w=400',
-          'ownerId': 'owner123',
+          'ownerId': ownerId,
           'ownerName': 'Rajesh Kumar',
           'ownerPhone': '+91 98765 43210',
           'isAvailable': true,
@@ -31,7 +34,7 @@ class AddSampleDataScreen extends StatelessWidget {
           'pricePerHour': 350.0,
           'location': const GeoPoint(28.6200, 77.2100),
           'imageUrl': 'https://images.unsplash.com/photo-1589479190936-1c4e6546b1e1?w=400',
-          'ownerId': 'owner456',
+          'ownerId': ownerId,
           'ownerName': 'Suresh Patel',
           'ownerPhone': '+91 98765 43211',
           'isAvailable': true,
@@ -45,7 +48,7 @@ class AddSampleDataScreen extends StatelessWidget {
           'pricePerHour': 250.0,
           'location': const GeoPoint(28.6100, 77.2000),
           'imageUrl': 'https://images.unsplash.com/photo-1574091372772-e6e2ab9ea3c7?w=400',
-          'ownerId': 'owner789',
+          'ownerId': ownerId,
           'ownerName': 'Amit Singh',
           'ownerPhone': '+91 98765 43212',
           'isAvailable': true,

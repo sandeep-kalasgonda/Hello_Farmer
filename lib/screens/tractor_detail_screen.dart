@@ -3,10 +3,17 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/models/tractor.dart';
-import 'package:hello_farmer/services/database.dart';
+import 'package:hello_farmer/services/booking_service.dart';
+import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/services/notification_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
+import 'package:hello_farmer/utils/booking_slots.dart';
+import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/ui.dart';
+import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class TractorDetailScreen extends StatefulWidget {
   final Tractor tractor;
@@ -14,6 +21,7 @@ class TractorDetailScreen extends StatefulWidget {
   final double? estimatedHours;
   final String? serviceName;
   final double? fieldArea;
+  final LatLng? fieldLocation;
 
   const TractorDetailScreen({
     super.key,
@@ -22,6 +30,7 @@ class TractorDetailScreen extends StatefulWidget {
     this.estimatedHours,
     this.serviceName,
     this.fieldArea,
+    this.fieldLocation,
   });
 
   @override
@@ -56,20 +65,8 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
       return;
     }
 
-    // Fetch existing bookings
-    final bookingsSnapshot = await FirebaseFirestore.instance
-        .collection('bookings')
-        .where('tractorId', isEqualTo: widget.tractor.id)
-        .where('status', whereIn: ['pending', 'confirmed'])
-        .get();
-
-    final bookings = bookingsSnapshot.docs
-        .map((doc) => Booking.fromFirestore(doc))
-        .toList();
-
     if (!mounted) return;
 
-    // Show date picker first
     final DateTime? pickedDate = await showDatePicker(
       context: context,
       initialDate: DateTime.now(),
@@ -79,35 +76,36 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
 
     if (pickedDate == null || !mounted) return;
 
-    // Calculate available time slots for selected date
-    _showTimeSlotDialog(pickedDate, bookings);
+    final Set<DateTime> taken;
+    try {
+      taken = await BookingService().takenHours(widget.tractor.id, pickedDate);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load availability: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    _showTimeSlotDialog(pickedDate, taken);
   }
 
-  void _showTimeSlotDialog(DateTime selectedDate, List<Booking> bookings) {
-    // Filter bookings for selected date
-    final dayBookings = bookings.where((b) =>
-        b.startTime.year == selectedDate.year &&
-        b.startTime.month == selectedDate.month &&
-        b.startTime.day == selectedDate.day).toList();
-
-    // Generate time slots (6 AM to 8 PM = 14 hours)
-    final slots = <Map<String, dynamic>>[];
-    for (int hour = 6; hour < 20; hour++) {
-      final slotStart = DateTime(selectedDate.year, selectedDate.month, selectedDate.day, hour);
-      final slotEnd = slotStart.add(const Duration(hours: 1));
-
-      final isBooked = dayBookings.any((b) =>
-          (slotStart.isBefore(b.endTime) && slotEnd.isAfter(b.startTime)));
-
-      slots.add({
-        'time': '${hour.toString().padLeft(2, '0')}:00',
-        'hour': hour,
-        'start': slotStart,
-        'isBooked': isBooked,
-      });
+  Future<void> _callOwner() async {
+    final phone = widget.tractor.ownerPhone.replaceAll(RegExp(r'[^0-9+]'), '');
+    final launched = await launchUrl(Uri(scheme: 'tel', path: phone));
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.tractor.ownerPhone)),
+      );
     }
+  }
 
-    final bookedCount = slots.where((s) => s['isBooked']).length;
+  void _showTimeSlotDialog(DateTime selectedDate, Set<DateTime> taken) {
+    final slots = buildTimeSlots(selectedDate, taken, now: DateTime.now());
+
+    final bookedCount = slots.where((s) => s['isBooked'] || s['isPast']).length;
     final availableCount = slots.length - bookedCount;
 
     showModalBottomSheet(
@@ -132,74 +130,10 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
           estimatedHours: widget.estimatedHours,
           serviceName: widget.serviceName,
           fieldArea: widget.fieldArea,
+          fieldLocation: widget.fieldLocation,
         ),
       ),
     );
-  }
-
-  Future<void> _confirmBooking(DateTime startTime) async {
-    final endTime = startTime.add(const Duration(hours: 1));
-    final totalPrice = widget.tractor.pricePerHour;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Confirm Booking'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Date: ${DateFormat('MMM dd, yyyy').format(startTime)}'),
-            Text('Time: ${DateFormat('hh:mm a').format(startTime)} - ${DateFormat('hh:mm a').format(endTime)}'),
-            const SizedBox(height: 8),
-            Text(
-              'Total: ₹${totalPrice.toStringAsFixed(0)}',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green[700]),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    final newBooking = Booking(
-      id: '',
-      tractorId: widget.tractor.id,
-      tractorName: widget.tractor.name,
-      userId: widget.user.uid,
-      ownerId: widget.tractor.ownerId,
-      startTime: startTime,
-      endTime: endTime,
-      totalPrice: totalPrice,
-      status: 'pending',
-    );
-
-    try {
-      await DatabaseService(uid: widget.user.uid).createBooking(newBooking);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Booking requested successfully!')),
-        );
-        Navigator.pop(context);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
-        );
-      }
-    }
   }
 
   @override
@@ -232,6 +166,12 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
                           width: 120,
                           height: 120,
                           fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) => Container(
+                            width: 120,
+                            height: 120,
+                            color: Colors.white,
+                            child: Icon(Icons.agriculture, size: 60, color: Colors.green[700]),
+                          ),
                         ),
                       ),
                     ),
@@ -306,7 +246,7 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '₹${widget.tractor.pricePerHour.toStringAsFixed(0)}',
+                                  '₹${widget.tractor.priceFor(widget.serviceName).toStringAsFixed(0)}',
                                   style: TextStyle(
                                     fontSize: 28,
                                     fontWeight: FontWeight.bold,
@@ -356,9 +296,7 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
                               if (widget.tractor.ownerPhone.isNotEmpty)
                                 IconButton(
                                   icon: Icon(Icons.phone, color: Colors.green[700]),
-                                  onPressed: () {
-                                    // TODO: Implement call functionality
-                                  },
+                                  onPressed: _callOwner,
                                 ),
                             ],
                           ),
@@ -454,6 +392,7 @@ class _BookingSheet extends StatefulWidget {
   final double? estimatedHours;
   final String? serviceName;
   final double? fieldArea;
+  final LatLng? fieldLocation;
 
   const _BookingSheet({
     required this.selectedDate,
@@ -466,6 +405,7 @@ class _BookingSheet extends StatefulWidget {
     this.estimatedHours,
     this.serviceName,
     this.fieldArea,
+    this.fieldLocation,
   });
 
   @override
@@ -475,6 +415,7 @@ class _BookingSheet extends StatefulWidget {
 class _BookingSheetState extends State<_BookingSheet> {
   int? _startHour;
   int? _endHour;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -500,156 +441,214 @@ class _BookingSheetState extends State<_BookingSheet> {
     }
   }
 
+  double get _pricePerHour => widget.tractor.priceFor(widget.serviceName);
   int get _selectedHours => _startHour != null && _endHour != null ? _endHour! - _startHour! : 0;
-  double get _totalCost => _selectedHours * widget.tractor.pricePerHour;
+  double get _totalCost => _selectedHours * _pricePerHour;
 
   bool _isSlotAvailable(int hour) {
     final slot = widget.slots.firstWhere((s) => s['hour'] == hour);
-    return !slot['isBooked'];
+    return !slot['isBooked'] && !slot['isPast'];
   }
 
   void _selectHour(int hour) {
     if (!_isSlotAvailable(hour)) return;
 
     setState(() {
-      if (_startHour == null) {
+      if (_startHour == null || (hour >= _startHour! && hour < _endHour!)) {
         _startHour = hour;
         _endHour = hour + 1;
-      } else if (hour < _startHour!) {
-        _startHour = hour;
-      } else if (hour >= _endHour!) {
-        _endHour = hour + 1;
+        return;
+      }
+
+      final newStart = hour < _startHour! ? hour : _startHour!;
+      final newEnd = hour >= _endHour! ? hour + 1 : _endHour!;
+      final rangeIsFree = [for (var h = newStart; h < newEnd; h++) h].every(_isSlotAvailable);
+
+      // A booked hour in between can't be skipped over, so start a fresh selection instead.
+      if (rangeIsFree) {
+        _startHour = newStart;
+        _endHour = newEnd;
       } else {
         _startHour = hour;
         _endHour = hour + 1;
       }
-
-      for (int h = _startHour!; h < _endHour!; h++) {
-        if (!_isSlotAvailable(h)) {
-          _startHour = null;
-          _endHour = null;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Some hours in range are already booked')),
-          );
-          break;
-        }
-      }
     });
+  }
+
+  String _hourLabel(int hour) => DateFormat('h a').format(DateTime(2000, 1, 1, hour));
+
+  Widget _legendItem(Color fill, Color? border, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(4),
+            border: border == null ? null : Border.all(color: border, width: 1.5),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: const TextStyle(fontSize: 12, color: AppColors.inkMuted, fontWeight: FontWeight.w500)),
+      ],
+    );
+  }
+
+  Widget _slotChip(Map<String, dynamic> slot, String lang) {
+    final hour = slot['hour'] as int;
+    final isPast = slot['isPast'] as bool;
+    final isBooked = slot['isBooked'] as bool;
+    final unavailable = isPast || isBooked;
+    final isSelected = _startHour != null && hour >= _startHour! && hour < _endHour!;
+
+    final background = isSelected
+        ? AppColors.primary
+        : unavailable
+            ? AppColors.outline
+            : AppColors.surface;
+    final foreground = isSelected
+        ? Colors.white
+        : unavailable
+            ? AppColors.inkFaint
+            : AppColors.ink;
+    final radius = BorderRadius.circular(AppRadius.md);
+
+    return Material(
+      color: background,
+      borderRadius: radius,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: unavailable ? null : () => _selectHour(hour),
+        child: Ink(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: isSelected || unavailable ? null : Border.all(color: AppColors.outline, width: 1.5),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                _hourLabel(hour),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: foreground,
+                  decoration: unavailable ? TextDecoration.lineThrough : null,
+                  decorationColor: foreground,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isBooked) ...[
+                    Icon(Icons.lock_rounded, size: 12, color: foreground),
+                    const SizedBox(width: 3),
+                  ],
+                  Text(
+                    isBooked
+                        ? tr('booked', lang)
+                        : isPast
+                            ? tr('passed', lang)
+                            : '₹${_pricePerHour.toStringAsFixed(0)}',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: foreground),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageService>(context).locale.languageCode;
+    final scaler = MediaQuery.textScalerOf(context);
+    final chipHeight = 26 + 1.4 * (scaler.scale(16) + scaler.scale(12));
+
     return Column(
       children: [
-        const SizedBox(height: 12),
         Container(
-          width: 40,
+          margin: const EdgeInsets.only(top: 12),
+          width: 36,
           height: 4,
           decoration: BoxDecoration(
-            color: Colors.grey[300],
+            color: AppColors.outline,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                DateFormat('EEEE, MMM dd').format(widget.selectedDate),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      DateFormat('EEEE, d MMM').format(widget.selectedDate),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  if (widget.serviceName != null)
+                    Pill(
+                      label: tr(widget.serviceName!.toLowerCase(), lang),
+                      color: AppColors.primaryDark,
+                      background: AppColors.primarySoft,
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
-              if (widget.serviceName != null) ...[
+              if (widget.fieldArea != null && widget.estimatedHours != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${widget.fieldArea!.toStringAsFixed(2)} ${tr('acres', lang)} · ~${widget.estimatedHours!.toStringAsFixed(1)} ${tr('hours', lang)}',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                children: [
+                  _legendItem(AppColors.surface, AppColors.outline, '${tr('available', lang)} (${widget.availableCount})'),
+                  _legendItem(AppColors.primary, null, tr('selected', lang)),
+                  _legendItem(AppColors.outline, null, tr('booked', lang)),
+                ],
+              ),
+              if (_selectedHours > 0) ...[
+                const SizedBox(height: 14),
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   decoration: BoxDecoration(
-                    color: Colors.blue[50],
-                    borderRadius: BorderRadius.circular(12),
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.agriculture, color: Colors.blue[700]),
-                      const SizedBox(width: 12),
+                      const Icon(Icons.schedule_rounded, color: AppColors.primary),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              widget.serviceName!,
-                              style: const TextStyle(fontWeight: FontWeight.bold),
+                              '${_hourLabel(_startHour!)} – ${_hourLabel(_endHour!)}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink),
                             ),
-                            if (widget.fieldArea != null)
-                              Text(
-                                '${widget.fieldArea!.toStringAsFixed(2)} acres • ~${widget.estimatedHours!.toStringAsFixed(1)} hours needed',
-                                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                              ),
+                            Text(
+                              '$_selectedHours ${tr(_selectedHours == 1 ? 'hour' : 'hours', lang)}',
+                              style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                            ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.green[50],
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '${widget.availableCount}h available',
-                      style: TextStyle(color: Colors.green[700], fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.red[50],
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '${widget.bookedCount}h booked',
-                      style: TextStyle(color: Colors.red[700], fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              if (_selectedHours > 0) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.blue[50],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '$_selectedHours hours selected',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            '${_startHour!}:00 - ${_endHour!}:00',
-                            style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                          ),
-                        ],
-                      ),
                       Text(
                         '₹${_totalCost.toStringAsFixed(0)}',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.green[700],
-                        ),
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
                       ),
                     ],
                   ),
@@ -659,79 +658,17 @@ class _BookingSheetState extends State<_BookingSheet> {
           ),
         ),
         Expanded(
-          child: ListView.builder(
+          child: GridView.builder(
             controller: widget.scrollController,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              mainAxisExtent: chipHeight,
+            ),
             itemCount: widget.slots.length,
-            itemBuilder: (context, index) {
-              final slot = widget.slots[index];
-              final hour = slot['hour'] as int;
-              final isBooked = slot['isBooked'] as bool;
-              final isSelected = _startHour != null && _endHour != null && hour >= _startHour! && hour < _endHour!;
-
-              return GestureDetector(
-                onTap: () => _selectHour(hour),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? Colors.green[100]
-                        : isBooked
-                            ? Colors.grey[100]
-                            : Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isSelected
-                          ? Colors.green[700]!
-                          : isBooked
-                              ? Colors.grey[300]!
-                              : Colors.grey[200]!,
-                      width: isSelected ? 2 : 1,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isBooked ? Icons.cancel : isSelected ? Icons.check_circle : Icons.circle_outlined,
-                        color: isBooked ? Colors.grey : isSelected ? Colors.green[700] : Colors.grey[400],
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${slot['time']} - ${hour + 1}:00',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isBooked ? Colors.grey : Colors.black,
-                              ),
-                            ),
-                            Text(
-                              isBooked ? 'Already booked' : isSelected ? 'Selected' : 'Tap to select',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: isBooked ? Colors.grey : isSelected ? Colors.green[700] : Colors.grey[600],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (!isBooked)
-                        Text(
-                          '₹${widget.tractor.pricePerHour.toStringAsFixed(0)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: isSelected ? Colors.green[700] : Colors.grey[700],
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              );
-            },
+            itemBuilder: (context, index) => _slotChip(widget.slots[index], lang),
           ),
         ),
         if (_selectedHours > 0)
@@ -759,11 +696,13 @@ class _BookingSheetState extends State<_BookingSheet> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _confirmBooking,
-                  child: Text(
-                    'Book $_selectedHours hours for ₹${_totalCost.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
+                  onPressed: _submitting ? null : _confirmBooking,
+                  child: _submitting
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : Text(
+                          'Book $_selectedHours ${_selectedHours == 1 ? 'hour' : 'hours'} for ₹${_totalCost.toStringAsFixed(0)}',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                 ),
               ),
             ),
@@ -773,7 +712,8 @@ class _BookingSheetState extends State<_BookingSheet> {
   }
 
   Future<void> _confirmBooking() async {
-    if (_startHour == null || _endHour == null) return;
+    if (_startHour == null || _endHour == null || _submitting) return;
+    setState(() => _submitting = true);
 
     final startTime = DateTime(
       widget.selectedDate.year,
@@ -798,39 +738,43 @@ class _BookingSheetState extends State<_BookingSheet> {
       endTime: endTime,
       totalPrice: _totalCost,
       status: 'pending',
+      fieldLocation: widget.fieldLocation != null
+          ? GeoPoint(widget.fieldLocation!.latitude, widget.fieldLocation!.longitude)
+          : null,
+      fieldSize: widget.fieldArea,
+      serviceType: widget.serviceName?.toLowerCase(),
     );
 
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
     try {
-      await DatabaseService(uid: widget.user.uid).createBooking(newBooking);
-      
+      await BookingService().createBooking(newBooking);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _submitting = false);
+        messenger.showSnackBar(SnackBar(content: Text(e is SlotTakenException ? e.toString() : 'Failed: $e')));
+      }
+      return;
+    }
+
+    // The booking is saved; a failed owner notification shouldn't report the booking as failed.
+    try {
       await NotificationService().createNotification(
         userId: widget.tractor.ownerId,
         title: 'New Booking Request',
         message: 'You have a new booking request for ${widget.tractor.name}',
         type: 'booking_request',
       );
-      
-      if (mounted) {
-        Navigator.pop(context);
-        Navigator.pop(context);
-        Navigator.pop(context);
-        Navigator.pop(context);
-        Navigator.pop(context);
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Booking request sent! Check My Bookings.'),
-            backgroundColor: Colors.green,
-            duration: Duration(seconds: 3),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
-        );
-      }
-    }
+    } catch (_) {}
+
+    navigator.popUntil((route) => route.isFirst);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Booking request sent! Check My Bookings.'),
+        backgroundColor: Colors.green,
+        duration: Duration(seconds: 3),
+      ),
+    );
   }
 }

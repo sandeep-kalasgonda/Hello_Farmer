@@ -13,35 +13,42 @@ class LanguageSelectionScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Colors.green[50],
-                  shape: BoxShape.circle,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight - 64),
+              child: IntrinsicHeight(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: Colors.green[50],
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.language, size: 64, color: Colors.green[700]),
+                    ),
+                    const SizedBox(height: 32),
+                    const Text(
+                      'Choose Language',
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 48),
+                    _buildLanguageCard(context, lang, 'en', 'English', '🇬🇧'),
+                    const SizedBox(height: 12),
+                    _buildLanguageCard(context, lang, 'hi', 'हिंदी', '🇮🇳'),
+                    const SizedBox(height: 12),
+                    _buildLanguageCard(context, lang, 'mr', 'मराठी', '🇮🇳'),
+                    const SizedBox(height: 12),
+                    _buildLanguageCard(context, lang, 'kn', 'ಕನ್ನಡ', '🇮🇳'),
+                    const Spacer(),
+                  ],
                 ),
-                child: Icon(Icons.language, size: 64, color: Colors.green[700]),
               ),
-              const SizedBox(height: 32),
-              const Text(
-                'Choose Language',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 48),
-              _buildLanguageCard(context, lang, 'en', 'English', '🇬🇧'),
-              const SizedBox(height: 12),
-              _buildLanguageCard(context, lang, 'hi', 'हिंदी', '🇮🇳'),
-              const SizedBox(height: 12),
-              _buildLanguageCard(context, lang, 'mr', 'मराठी', '🇮🇳'),
-              const SizedBox(height: 12),
-              _buildLanguageCard(context, lang, 'kn', 'ಕನ್ನಡ', '🇮🇳'),
-              const Spacer(),
-            ],
+            ),
           ),
         ),
       ),
