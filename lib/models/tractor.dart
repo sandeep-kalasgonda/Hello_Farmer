@@ -57,7 +57,7 @@ class Tractor {
       location: data['location'] ?? const GeoPoint(0, 0),
       imageUrl: data['imageUrl'] ?? '',
       ownerId: data['ownerId'] ?? '',
-      description: data['description'] ?? 'No description available.',
+      description: data['description'] ?? '',
       isAvailable: data['isAvailable'] ?? true,
       totalBookings: data['totalBookings'] ?? 0,
       ownerName: data['ownerName'] ?? 'Owner',

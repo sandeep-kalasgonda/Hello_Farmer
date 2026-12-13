@@ -7,6 +7,7 @@ import 'package:hello_farmer/services/booking_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/services/notification_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
+import 'package:hello_farmer/theme/map_style.dart';
 import 'package:hello_farmer/utils/booking_slots.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:hello_farmer/widgets/ui.dart';
@@ -38,7 +39,6 @@ class TractorDetailScreen extends StatefulWidget {
 }
 
 class _TractorDetailScreenState extends State<TractorDetailScreen> {
-  late GoogleMapController _mapController;
   late Set<Marker> _markers;
 
   @override
@@ -51,10 +51,6 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
         infoWindow: InfoWindow(title: widget.tractor.name),
       )
     };
-  }
-
-  void _onMapCreated(GoogleMapController controller) {
-    _mapController = controller;
   }
 
   Future<void> _onBookNowTapped() async {
@@ -138,203 +134,164 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageService>(context).locale.languageCode;
+    final tractor = widget.tractor;
+    final price = tractor.priceFor(widget.serviceName);
+    final selectedService = widget.serviceName?.toLowerCase();
+    final textTheme = Theme.of(context).textTheme;
+
     return Scaffold(
+      backgroundColor: AppColors.surface,
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: 200,
+            expandedHeight: 260,
             pinned: true,
-            backgroundColor: Colors.green[700],
+            backgroundColor: AppColors.surface,
+            leading: Padding(
+              padding: const EdgeInsets.all(8),
+              child: FloatingCircleButton(
+                icon: Icons.arrow_back_rounded,
+                onTap: () => Navigator.pop(context),
+              ),
+            ),
             flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Colors.green[700]!, Colors.green[500]!],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Hero(
-                      tag: widget.tractor.imageUrl,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.network(
-                          widget.tractor.imageUrl,
-                          width: 120,
-                          height: 120,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => Container(
-                            width: 120,
-                            height: 120,
-                            color: Colors.white,
-                            child: Icon(Icons.agriculture, size: 60, color: Colors.green[700]),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+              background: Image.network(
+                tractor.imageUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                  color: AppColors.primarySoft,
+                  child: const Icon(Icons.agriculture_rounded, size: 96, color: AppColors.primary),
                 ),
               ),
-              title: Text(widget.tractor.name),
             ),
           ),
           SliverToBoxAdapter(
-            child: Container(
-              color: Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    widget.tractor.name,
-                                    style: const TextStyle(
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      Icon(Icons.star, size: 18, color: Colors.amber[700]),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${widget.tractor.rating.toStringAsFixed(1)}',
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      Text(
-                                        ' (${widget.tractor.totalBookings} trips)',
-                                        style: TextStyle(color: Colors.grey[600]),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: Colors.orange[50],
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      widget.tractor.type,
-                                      style: TextStyle(
-                                        color: Colors.orange[700],
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '₹${widget.tractor.priceFor(widget.serviceName).toStringAsFixed(0)}',
-                                  style: TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.green[700],
-                                  ),
-                                ),
-                                Text(
-                                  'per hour',
-                                  style: TextStyle(color: Colors.grey[600]),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.blue[50],
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                backgroundColor: Colors.blue[700],
-                                child: const Icon(Icons.person, color: Colors.white),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Owner',
-                                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                                    ),
-                                    Text(
-                                      widget.tractor.ownerName,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (widget.tractor.ownerPhone.isNotEmpty)
-                                IconButton(
-                                  icon: Icon(Icons.phone, color: Colors.green[700]),
-                                  onPressed: _callOwner,
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const Text(
-                          'Description',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          widget.tractor.description,
-                          style: TextStyle(fontSize: 15, color: Colors.grey[700], height: 1.5),
-                        ),
-                        const SizedBox(height: 24),
-                        const Text(
-                          'Location',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: SizedBox(
-                            height: 180,
-                            child: GoogleMap(
-                              onMapCreated: _onMapCreated,
-                              initialCameraPosition: CameraPosition(
-                                target: LatLng(widget.tractor.location.latitude, widget.tractor.location.longitude),
-                                zoom: 15.0,
-                              ),
-                              markers: _markers,
-                              mapType: MapType.normal,
-                              zoomControlsEnabled: false,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 100),
+                  Text(tractor.name, style: textTheme.headlineSmall),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      RatingLabel(rating: tractor.rating, count: tractor.ratingCount, lang: lang),
+                      if (tractor.totalBookings > 0) ...[
+                        const SizedBox(width: 10),
+                        Text('· ${tractor.totalBookings} ${tr('jobs_done', lang)}', style: textTheme.bodySmall),
                       ],
+                    ],
+                  ),
+                  if (tractor.services.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final service in tractor.services)
+                          Pill(
+                            label: tr(service, lang),
+                            color: service == selectedService ? AppColors.primaryDark : AppColors.inkMuted,
+                            background: service == selectedService ? AppColors.primarySoft : AppColors.background,
+                            icon: service == selectedService ? Icons.check_rounded : null,
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _Stat(
+                            label: tr('per_hour', lang),
+                            value: '₹${price.toStringAsFixed(0)}',
+                          ),
+                        ),
+                        if (widget.estimatedHours != null) ...[
+                          Container(width: 1, height: 36, color: AppColors.outline),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: _Stat(
+                              label: '${tr('estimated_cost', lang)} (~${widget.estimatedHours!.toStringAsFixed(1)}h)',
+                              value: '₹${(price * widget.estimatedHours!).toStringAsFixed(0)}',
+                              highlight: true,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  SectionHeader(title: tr('tractor_owner', lang)),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
+                      border: Border.all(color: AppColors.outline),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 22,
+                          backgroundColor: AppColors.primary,
+                          child: Text(
+                            tractor.ownerName.isEmpty ? '?' : tractor.ownerName[0].toUpperCase(),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            tractor.ownerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink),
+                          ),
+                        ),
+                        if (tractor.ownerPhone.isNotEmpty)
+                          IconButton.filledTonal(
+                            onPressed: _callOwner,
+                            style: IconButton.styleFrom(
+                              backgroundColor: AppColors.primarySoft,
+                              foregroundColor: AppColors.primary,
+                            ),
+                            icon: const Icon(Icons.call_rounded),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (tractor.description.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    SectionHeader(title: tr('about', lang)),
+                    const SizedBox(height: 8),
+                    Text(tractor.description, style: textTheme.bodyMedium?.copyWith(height: 1.5)),
+                  ],
+                  const SizedBox(height: 24),
+                  SectionHeader(title: tr('location', lang)),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    child: SizedBox(
+                      height: 170,
+                      child: GoogleMap(
+                        style: cleanMapStyle,
+                        liteModeEnabled: true,
+                        initialCameraPosition: CameraPosition(
+                          target: LatLng(tractor.location.latitude, tractor.location.longitude),
+                          zoom: 14,
+                        ),
+                        markers: _markers,
+                        zoomControlsEnabled: false,
+                        mapToolbarEnabled: false,
+                      ),
                     ),
                   ),
                 ],
@@ -343,40 +300,66 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
           ),
         ],
       ),
-      bottomSheet: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 10,
-              offset: const Offset(0, -5),
-            ),
-          ],
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.outline)),
         ),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
         child: SafeArea(
-          child: SizedBox(
-            width: double.infinity,
-            height: 56,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green[700],
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+          top: false,
+          child: Row(
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '₹${price.toStringAsFixed(0)}',
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.ink),
+                  ),
+                  Text(tr('per_hour', lang), style: textTheme.bodySmall),
+                ],
+              ),
+              const SizedBox(width: 20),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: tractor.isAvailable ? _onBookNowTapped : null,
+                  icon: const Icon(Icons.calendar_month_rounded),
+                  label: Text(tr(tractor.isAvailable ? 'choose_date_time' : 'unavailable', lang)),
                 ),
               ),
-              onPressed: _onBookNowTapped,
-              child: const Text(
-                'Book Now',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-            ),
+            ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool highlight;
+
+  const _Stat({required this.label, required this.value, this.highlight = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            color: highlight ? AppColors.primaryDark : AppColors.ink,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -10,6 +10,7 @@ import 'package:hello_farmer/widgets/loading_widget.dart';
 import 'package:hello_farmer/widgets/ui.dart';
 import 'package:hello_farmer/screens/tracking_screen.dart';
 import 'package:hello_farmer/screens/chat_screen.dart';
+import 'package:hello_farmer/screens/service_selection_screen.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -23,246 +24,251 @@ class MyBookingsScreen extends StatelessWidget {
     final db = DatabaseService();
     final lang = Provider.of<LanguageService>(context).locale.languageCode;
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(tr('my_bookings', lang)),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
-        elevation: 0,
-      ),
-      body: StreamBuilder<List<Booking>>(
-        stream: db.getBookings(user.uid),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return LoadingWidget(message: tr('loading', lang));
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.error_outline, size: 60, color: Colors.red[300]),
-                  const SizedBox(height: 16),
-                  const Text('Something went wrong.'),
-                ],
-              ),
-            );
-          }
-          if (!snapshot.hasData || snapshot.data!.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.event_busy, size: 80, color: Colors.grey[400]),
-                  const SizedBox(height: 16),
-                  Text(
-                    tr('no_bookings', lang),
-                    style: TextStyle(fontSize: 18, color: Colors.grey[600]),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Book a tractor to see it here',
-                    style: TextStyle(color: Colors.grey[500]),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final bookings = snapshot.data!;
-
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: bookings.length,
-            itemBuilder: (context, index) {
-              final booking = bookings[index];
-              final displayStatus = booking.displayStatusAt(DateTime.now());
-              final statusColor = displayStatus == 'confirmed'
-                  ? Colors.green
-                  : displayStatus == 'completed'
-                      ? Colors.blue
-                      : displayStatus == 'cancelled'
-                          ? Colors.red
-                          : displayStatus == 'expired'
-                              ? Colors.grey
-                              : Colors.orange;
-              final canCancel = displayStatus == 'pending' || displayStatus == 'confirmed';
-
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey[200]!),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 4,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: statusColor,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  booking.tractorName,
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${booking.fieldSize?.toStringAsFixed(1) ?? '0'} acres',
-                                  style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                                ),
-                              ],
-                            ),
-                          ),
-                          StatusPill(status: displayStatus, lang: lang),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Icon(Icons.calendar_today_outlined, size: 14, color: Colors.grey[600]),
-                          const SizedBox(width: 6),
-                          Text(
-                            DateFormat('MMM dd, yyyy').format(booking.startTime),
-                            style: TextStyle(color: Colors.grey[700], fontSize: 13),
-                          ),
-                          const SizedBox(width: 16),
-                          Icon(Icons.access_time_outlined, size: 14, color: Colors.grey[600]),
-                          const SizedBox(width: 6),
-                          Text(
-                            DateFormat.jm().format(booking.startTime),
-                            style: TextStyle(color: Colors.grey[700], fontSize: 13),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(height: 1, color: Colors.grey[200]),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            tr('total_amount', lang),
-                            style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                          ),
-                          Text(
-                            '₹${booking.totalPrice.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (booking.status == 'completed') ...[
-                        const SizedBox(height: 12),
-                        if (booking.rating != null)
-                          Row(
-                            children: [
-                              for (var i = 1; i <= 5; i++)
-                                Icon(
-                                  i <= booking.rating! ? Icons.star_rounded : Icons.star_outline_rounded,
-                                  color: AppColors.accent,
-                                  size: 20,
-                                ),
-                              const SizedBox(width: 8),
-                              Text(tr('thanks_for_rating', lang), style: Theme.of(context).textTheme.bodySmall),
-                            ],
-                          )
-                        else
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: () => _showRatingSheet(context, booking, lang),
-                              icon: const Icon(Icons.star_outline_rounded, color: AppColors.accent),
-                              label: Text(tr('rate_this_job', lang)),
-                            ),
-                          ),
-                      ],
-                      if (canCancel) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => TrackingScreen(
-                                      booking: booking,
-                                      currentUserId: user.uid,
-                                      currentUserName: user.name ?? user.email ?? 'User',
-                                    ),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.location_on_outlined, size: 16),
-                                label: const Text('Track', style: TextStyle(fontSize: 13)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.green[700],
-                                  side: BorderSide(color: Colors.green[200]!),
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => ChatScreen(
-                                      currentUserId: user.uid,
-                                      currentUserName: user.name ?? user.email ?? 'User',
-                                      otherUserId: booking.ownerId,
-                                      otherUserName: booking.tractorName,
-                                    ),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                                label: const Text('Chat', style: TextStyle(fontSize: 13)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.blue[700],
-                                  side: BorderSide(color: Colors.blue[200]!),
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: () => _cancelBooking(context, booking, lang),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.red,
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                          ),
-                          child: Text(tr('cancel_booking', lang), style: const TextStyle(fontSize: 13)),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(tr('my_bookings', lang)),
+          bottom: TabBar(
+            labelColor: AppColors.primary,
+            unselectedLabelColor: AppColors.inkMuted,
+            indicatorColor: AppColors.primary,
+            labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+            tabs: [Tab(text: tr('upcoming', lang)), Tab(text: tr('past', lang))],
+          ),
+        ),
+        body: StreamBuilder<List<Booking>>(
+          stream: db.getBookings(user.uid),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return LoadingWidget(message: tr('loading', lang));
+            }
+            if (snapshot.hasError) {
+              return EmptyState(
+                icon: Icons.error_outline_rounded,
+                title: tr('error', lang),
+                message: '${snapshot.error}',
               );
-            },
-          );
-        },
+            }
+
+            final now = DateTime.now();
+            final all = snapshot.data ?? [];
+            bool isActive(Booking b) => const ['pending', 'confirmed'].contains(b.displayStatusAt(now));
+            final upcoming = all.where(isActive).toList()..sort((a, b) => a.startTime.compareTo(b.startTime));
+            final past = all.where((b) => !isActive(b)).toList();
+
+            Widget list(List<Booking> bookings, String emptyKey) {
+              if (bookings.isEmpty) {
+                return EmptyState(
+                  icon: Icons.event_available_rounded,
+                  title: tr(emptyKey, lang),
+                  message: tr('book_tractor_hint', lang),
+                );
+              }
+              return ListView.separated(
+                padding: const EdgeInsets.all(16),
+                itemCount: bookings.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemBuilder: (context, index) => _buildBookingCard(context, bookings[index], lang, now),
+              );
+            }
+
+            return TabBarView(
+              children: [
+                list(upcoming, 'no_upcoming'),
+                list(past, 'no_past'),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBookingCard(BuildContext context, Booking booking, String lang, DateTime now) {
+    final displayStatus = booking.displayStatusAt(now);
+    final isActive = displayStatus == 'pending' || displayStatus == 'confirmed';
+    final service = ServiceSelectionScreen.services.firstWhere(
+      (s) => (s['name'] as String).toLowerCase() == booking.serviceType,
+      orElse: () => const {'icon': Icons.agriculture_rounded, 'color': AppColors.primary},
+    );
+    final serviceColor = service['color'] as Color;
+    final subtitle = [
+      if (booking.serviceType != null) tr(booking.serviceType!, lang),
+      if (booking.fieldSize != null) '${booking.fieldSize!.toStringAsFixed(1)} ${tr('acres', lang)}',
+    ].join(' · ');
+    final textTheme = Theme.of(context).textTheme;
+    final userName = user.name ?? user.email ?? 'User';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: serviceColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                child: Icon(service['icon'] as IconData, color: serviceColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      booking.tractorName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink),
+                    ),
+                    if (subtitle.isNotEmpty) Text(subtitle, style: textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusPill(status: displayStatus, lang: lang),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.calendar_today_rounded, size: 16, color: AppColors.inkMuted),
+                const SizedBox(width: 6),
+                Text(
+                  DateFormat('EEE, d MMM').format(booking.startTime),
+                  style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.ink),
+                ),
+                const Spacer(),
+                const Icon(Icons.schedule_rounded, size: 16, color: AppColors.inkMuted),
+                const SizedBox(width: 6),
+                Text(
+                  '${DateFormat('h a').format(booking.startTime)} – ${DateFormat('h a').format(booking.endTime)}',
+                  style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.ink),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text(tr('total_amount', lang), style: textTheme.bodyMedium),
+              const Spacer(),
+              Text(
+                '₹${booking.totalPrice.toStringAsFixed(0)}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.ink),
+              ),
+            ],
+          ),
+          if (displayStatus == 'pending' && booking.expiresAt != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(Icons.hourglass_top_rounded, size: 16, color: AppColors.warning),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${tr('awaiting_owner', lang)} ${DateFormat('h:mm a, d MMM').format(booking.expiresAt!)}',
+                    style: const TextStyle(fontSize: 13, color: AppColors.warning, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (booking.status == 'completed') ...[
+            const SizedBox(height: 12),
+            if (booking.rating != null)
+              Row(
+                children: [
+                  for (var i = 1; i <= 5; i++)
+                    Icon(
+                      i <= booking.rating! ? Icons.star_rounded : Icons.star_outline_rounded,
+                      color: AppColors.accent,
+                      size: 20,
+                    ),
+                  const SizedBox(width: 8),
+                  Text(tr('thanks_for_rating', lang), style: textTheme.bodySmall),
+                ],
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showRatingSheet(context, booking, lang),
+                  icon: const Icon(Icons.star_outline_rounded, color: AppColors.accent),
+                  label: Text(tr('rate_this_job', lang)),
+                ),
+              ),
+          ],
+          if (isActive) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                if (displayStatus == 'confirmed') ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => TrackingScreen(
+                            booking: booking,
+                            currentUserId: user.uid,
+                            currentUserName: userName,
+                          ),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
+                      icon: const Icon(Icons.near_me_rounded, size: 18, color: AppColors.primary),
+                      label: Text(tr('track', lang)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatScreen(
+                          currentUserId: user.uid,
+                          currentUserName: userName,
+                          otherUserId: booking.ownerId,
+                          otherUserName: booking.tractorName,
+                        ),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: AppColors.info),
+                    label: Text(tr('chat', lang)),
+                  ),
+                ),
+              ],
+            ),
+            Center(
+              child: TextButton(
+                onPressed: () => _cancelBooking(context, booking, lang),
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                child: Text(tr('cancel_booking', lang)),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
