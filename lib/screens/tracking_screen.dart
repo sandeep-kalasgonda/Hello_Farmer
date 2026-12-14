@@ -9,6 +9,7 @@ import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/screens/chat_screen.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/services/location_service.dart';
+import 'package:hello_farmer/services/route_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/theme/map_style.dart';
 import 'package:hello_farmer/utils/translations.dart';
@@ -36,6 +37,9 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
   /// Typical road speed of a tractor, used for the ETA.
   static const _tractorKmh = 20.0;
 
+  /// Re-route once the tractor has moved this far from where the last route started.
+  static const _rerouteMeters = 300.0;
+
   final Completer<GoogleMapController> _controller = Completer();
   late final AnimationController _animation = AnimationController(duration: const Duration(seconds: 2), vsync: this)
     ..addListener(_onAnimationTick);
@@ -47,6 +51,9 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
   LatLng _animTo = const LatLng(0, 0);
   DateTime? _lastUpdate;
   BitmapDescriptor? _tractorIcon;
+  RoadRoute? _route;
+  LatLng? _routeOrigin;
+  bool _routing = false;
   String? _otherPhone;
   late String _otherName = _isOwner ? '' : widget.booking.tractorName;
 
@@ -135,6 +142,7 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
 
       final next = LatLng(point.latitude, point.longitude);
       _lastUpdate = (data?['lastLocationUpdate'] as Timestamp?)?.toDate() ?? DateTime.now();
+      _refreshRoute(next);
 
       if (_tractorLocation == null) {
         setState(() => _tractorLocation = next);
@@ -145,6 +153,36 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
         _animation.forward(from: 0);
       }
     });
+  }
+
+  Future<void> _refreshRoute(LatLng from) async {
+    final field = _field;
+    final origin = _routeOrigin;
+    if (field == null || _routing) return;
+    if (origin != null &&
+        Geolocator.distanceBetween(origin.latitude, origin.longitude, from.latitude, from.longitude) < _rerouteMeters) {
+      return;
+    }
+    _routing = true;
+    final route = await RouteService().drivingRoute(from, field);
+    _routing = false;
+    if (!mounted || route == null) return;
+    setState(() {
+      _route = route;
+      _routeOrigin = from;
+    });
+  }
+
+  /// Road distance left, scaled from the last route by how much closer the tractor is now.
+  double? _remainingMeters(LatLng tractor, LatLng field) {
+    final straightNow = Geolocator.distanceBetween(tractor.latitude, tractor.longitude, field.latitude, field.longitude);
+    final route = _route;
+    final origin = _routeOrigin;
+    if (route == null || origin == null) return straightNow;
+    final straightAtOrigin =
+        Geolocator.distanceBetween(origin.latitude, origin.longitude, field.latitude, field.longitude);
+    if (straightAtOrigin < 1) return straightNow;
+    return route.distanceMeters * (straightNow / straightAtOrigin);
   }
 
   void _onAnimationTick() {
@@ -194,11 +232,12 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
     final lang = Provider.of<LanguageService>(context).locale.languageCode;
     final tractor = _tractorLocation;
     final field = _field;
-    final distanceMeters = tractor != null && field != null
+    final distanceMeters = tractor != null && field != null ? _remainingMeters(tractor, field) : null;
+    final straightMeters = tractor != null && field != null
         ? Geolocator.distanceBetween(tractor.latitude, tractor.longitude, field.latitude, field.longitude)
         : null;
     final etaMinutes = distanceMeters == null ? null : (distanceMeters / 1000 / _tractorKmh * 60).round();
-    final arrived = distanceMeters != null && distanceMeters < 100;
+    final arrived = straightMeters != null && straightMeters < 100;
 
     return Scaffold(
       appBar: AppBar(
@@ -247,7 +286,17 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
                 ),
             },
             polylines: {
-              if (tractor != null && field != null)
+              if (_route != null)
+                Polyline(
+                  polylineId: const PolylineId('route'),
+                  points: _route!.points,
+                  color: AppColors.primary,
+                  width: 6,
+                  jointType: JointType.round,
+                  startCap: Cap.roundCap,
+                  endCap: Cap.roundCap,
+                )
+              else if (tractor != null && field != null)
                 Polyline(
                   polylineId: const PolylineId('route'),
                   points: [tractor, field],
@@ -264,7 +313,7 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
           ),
           Positioned(
             right: 16,
-            bottom: 200,
+            top: 16,
             child: FloatingCircleButton(icon: Icons.center_focus_strong_rounded, onTap: _fitBounds),
           ),
           Positioned(
@@ -359,6 +408,24 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
                             ),
                           ),
                         ],
+                      ),
+                    ],
+                    if (_isOwner && field != null && !arrived) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            final opened = await RouteService.openNavigation(field);
+                            if (!opened && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(tr('maps_not_available', lang))),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.navigation_rounded),
+                          label: Text(tr('navigate_to_field', lang)),
+                        ),
                       ),
                     ],
                   ],
