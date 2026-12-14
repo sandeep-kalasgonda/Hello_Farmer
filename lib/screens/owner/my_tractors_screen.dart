@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:hello_farmer/services/language_service.dart';
-import 'package:hello_farmer/utils/translations.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter/material.dart';
+import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/screens/owner/add_tractor_screen.dart';
+import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
+import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/ui.dart';
+import 'package:provider/provider.dart';
 
 class MyTractorsScreen extends StatelessWidget {
   const MyTractorsScreen({super.key});
@@ -15,99 +18,145 @@ class MyTractorsScreen extends StatelessWidget {
     final userId = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        title: Text(tr('my_tractors', lang)),
-        elevation: 0,
-      ),
+      appBar: AppBar(title: Text(tr('my_tractors', lang))),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AddTractorScreen())),
-        icon: const Icon(Icons.add),
+        icon: const Icon(Icons.add_rounded),
         label: Text(tr('add_tractor', lang)),
       ),
       body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('tractors')
-            .where('ownerId', isEqualTo: userId)
-            .snapshots(),
+        stream: FirebaseFirestore.instance.collection('tractors').where('ownerId', isEqualTo: userId).snapshots(),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return EmptyState(icon: Icons.cloud_off_rounded, title: tr('error', lang), message: '${snapshot.error}');
+          }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final tractors = snapshot.data!.docs;
+          final tractors = snapshot.data!.docs.map(Tractor.fromFirestore).toList()
+            ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
           if (tractors.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.agriculture, size: 80, color: Colors.grey[400]),
-                  const SizedBox(height: 16),
-                  Text(tr('no_tractors', lang), style: TextStyle(fontSize: 18, color: Colors.grey[600])),
-                ],
-              ),
+            return EmptyState(
+              icon: Icons.agriculture_rounded,
+              title: tr('no_tractors', lang),
+              message: tr('no_tractors_owner_hint', lang),
             );
           }
 
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             itemCount: tractors.length,
-            itemBuilder: (context, index) {
-              final tractor = tractors[index];
-              final data = tractor.data() as Map<String, dynamic>;
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) => _OwnedTractorCard(tractor: tractors[index], lang: lang),
+          );
+        },
+      ),
+    );
+  }
+}
 
-              return Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
+class _OwnedTractorCard extends StatelessWidget {
+  final Tractor tractor;
+  final String lang;
+
+  const _OwnedTractorCard({required this.tractor, required this.lang});
+
+  Future<void> _setAvailable(BuildContext context, bool value) async {
+    try {
+      await FirebaseFirestore.instance.collection('tractors').doc(tractor.id).update({'isAvailable': value});
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${tr('error', lang)}: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                TractorAvatar(imageUrl: tractor.imageUrl, size: 68),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.network(
-                          data['imageUrl'] ?? '',
-                          width: 80,
-                          height: 80,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            width: 80,
-                            height: 80,
-                            color: Colors.grey[300],
-                            child: const Icon(Icons.agriculture),
+                      Text(tractor.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          RatingLabel(rating: tractor.rating, count: tractor.ratingCount, lang: lang),
+                          Text(
+                            '${tractor.totalBookings} ${tr('bookings', lang).toLowerCase()}',
+                            style: const TextStyle(color: AppColors.inkMuted, fontSize: 13),
                           ),
-                        ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(data['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                            const SizedBox(height: 4),
-                            Text(data['type'] ?? '', style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-                            const SizedBox(height: 4),
-                            Text('₹${data['pricePerHour']}/hr', style: TextStyle(color: Colors.green[700], fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ),
-                      Switch(
-                        value: data['isAvailable'] ?? false,
-                        onChanged: (val) {
-                          FirebaseFirestore.instance
-                              .collection('tractors')
-                              .doc(tractor.id)
-                              .update({'isAvailable': val});
-                        },
+                      const SizedBox(height: 4),
+                      Text(
+                        tractor.services.isEmpty
+                            ? '₹${tractor.pricePerHour.toStringAsFixed(0)} ${tr('per_hour', lang)}'
+                            : tractor.services.map((s) => tr(s, lang)).join(' • '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.inkMuted, fontSize: 13),
                       ),
                     ],
                   ),
                 ),
-              );
-            },
-          );
-        },
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+            child: Row(
+              children: [
+                Icon(
+                  tractor.isAvailable ? Icons.check_circle_rounded : Icons.pause_circle_rounded,
+                  size: 18,
+                  color: tractor.isAvailable ? AppColors.primary : AppColors.inkFaint,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    tractor.isAvailable ? tr('available', lang) : tr('unavailable', lang),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: tractor.isAvailable ? AppColors.primary : AppColors.inkMuted,
+                    ),
+                  ),
+                ),
+                Switch(value: tractor.isAvailable, onChanged: (v) => _setAvailable(context, v)),
+                IconButton(
+                  tooltip: tr('edit_tractor', lang),
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AddTractorScreen(tractor: tractor)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

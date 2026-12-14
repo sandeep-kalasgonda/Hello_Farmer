@@ -173,7 +173,7 @@ class _ChatScreenState extends State<ChatScreen> {
               color: Colors.white,
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   blurRadius: 10,
                   offset: const Offset(0, -2),
                 ),
@@ -286,7 +286,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       Text(
                         DateFormat('HH:mm').format(message.timestamp.toDate()),
                         style: TextStyle(
-                          color: isMe ? Colors.white.withOpacity(0.7) : Colors.grey[600],
+                          color: isMe ? Colors.white.withValues(alpha: 0.7) : Colors.grey[600],
                           fontSize: 11,
                         ),
                       ),
@@ -299,7 +299,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ? Icons.done_all
                                   : Icons.done,
                           size: 14,
-                          color: message.isRead ? Colors.lightBlue[200] : Colors.white.withOpacity(0.7),
+                          color: message.isRead ? Colors.lightBlue[200] : Colors.white.withValues(alpha: 0.7),
                         ),
                       ],
                     ],

@@ -7,9 +7,7 @@ class ChatService {
 
   String getChatId(String userId1, String userId2) {
     final ids = [userId1, userId2]..sort();
-    final chatId = '${ids[0]}_${ids[1]}';
-    print('Chat ID generated: $chatId from users: $userId1 and $userId2');
-    return chatId;
+    return '${ids[0]}_${ids[1]}';
   }
 
   Stream<List<ChatMessage>> getMessages(String chatId) {

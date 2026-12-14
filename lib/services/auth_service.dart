@@ -2,7 +2,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/constants/app_constants.dart';
-import 'package:hello_farmer/enums/user_role.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -148,31 +147,31 @@ class AuthService {
   }
 
   // Verify OTP and sign in
-  Future<CustomUser?> signInWithOTP(String verificationId, String smsCode) async {
-    try {
-      PhoneAuthCredential credential = PhoneAuthProvider.credential(
-        verificationId: verificationId,
-        smsCode: smsCode,
-      );
+  Future<CustomUser?> signInWithOTP(String verificationId, String smsCode, {String? name}) {
+    final credential = PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode);
+    return signInWithPhoneCredential(credential, name: name);
+  }
 
+  /// Used for both typed OTPs and Android's automatic SMS verification.
+  Future<CustomUser?> signInWithPhoneCredential(PhoneAuthCredential credential, {String? name}) async {
+    try {
       UserCredential result = await _auth.signInWithCredential(credential);
       User? user = result.user;
 
       if (user != null) {
-        final userDoc = await FirebaseFirestore.instance
-            .collection(AppConstants.usersCollection)
-            .doc(user.uid)
-            .get();
+        final userRef = FirebaseFirestore.instance.collection(AppConstants.usersCollection).doc(user.uid);
+        final userDoc = await userRef.get();
+        final trimmedName = name?.trim() ?? '';
 
         if (!userDoc.exists) {
-          await FirebaseFirestore.instance
-              .collection(AppConstants.usersCollection)
-              .doc(user.uid)
-              .set({
+          await userRef.set({
             AppConstants.userPhoneField: user.phoneNumber,
+            if (trimmedName.isNotEmpty) AppConstants.userNameField: trimmedName,
             'roleSelected': false,
             'createdAt': FieldValue.serverTimestamp(),
           });
+        } else if (trimmedName.isNotEmpty) {
+          await userRef.update({AppConstants.userNameField: trimmedName});
         }
       }
 

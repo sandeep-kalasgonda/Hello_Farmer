@@ -16,7 +16,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Choose Language'), findsOneWidget);
+    expect(find.text('Choose your language'), findsOneWidget);
     for (final name in ['English', 'हिंदी', 'मराठी', 'ಕನ್ನಡ']) {
       expect(find.text(name), findsOneWidget, reason: name);
     }

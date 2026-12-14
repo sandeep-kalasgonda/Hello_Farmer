@@ -46,10 +46,10 @@ class EarningsScreen extends StatelessWidget {
           }
 
           final now = DateTime.now();
-          final total = bookings.fold<double>(0, (sum, b) => sum + b.totalPrice);
+          final total = bookings.fold<double>(0, (acc, b) => acc + b.totalPrice);
           final thisMonth = bookings
               .where((b) => b.startTime.year == now.year && b.startTime.month == now.month)
-              .fold<double>(0, (sum, b) => sum + b.totalPrice);
+              .fold<double>(0, (acc, b) => acc + b.totalPrice);
 
           return ListView(
             padding: const EdgeInsets.all(16),

@@ -39,7 +39,7 @@ class MapWidgetState extends State<MapWidget> {
         ),
       ));
     } catch (e) {
-      print("Error getting location: $e");
+      debugPrint("Error getting location: $e");
     }
   }
 

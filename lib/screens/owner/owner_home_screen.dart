@@ -10,6 +10,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/models/user.dart';
+import 'package:hello_farmer/enums/user_role.dart';
+import 'package:hello_farmer/screens/home_screen.dart';
+import 'package:hello_farmer/screens/my_bookings_screen.dart';
 import 'package:hello_farmer/services/auth_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
@@ -70,7 +73,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       final placemarks = await placemarkFromCoordinates(lat, lng);
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
-        return [p.street, p.subLocality, p.locality].where((e) => e != null && e!.isNotEmpty).join(', ');
+        return [p.street, p.subLocality, p.locality].where((e) => e != null && e.isNotEmpty).join(', ');
       }
     } catch (_) {}
     return null;
@@ -239,7 +242,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
             final pendingCount = bookings.where((b) => b.displayStatusAt(now) == 'pending').length;
             final activeCount = bookings.where((b) => b.status == 'confirmed').length;
             final completed = bookings.where((b) => b.status == 'completed');
-            final totalEarnings = completed.fold<double>(0, (sum, b) => sum + b.totalPrice);
+            final totalEarnings = completed.fold<double>(0, (total, b) => total + b.totalPrice);
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -388,6 +391,18 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       logoutLabel: tr('logout', langCode),
       onLogout: _auth.signOut,
       items: [
+        if (user != null && user.role == UserRole.both) ...[
+          AppDrawerItem(
+            icon: Icons.search_rounded,
+            label: tr('book_a_tractor', langCode),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MyHomePage(title: 'Hello Farmer'))),
+          ),
+          AppDrawerItem(
+            icon: Icons.event_note_rounded,
+            label: tr('my_bookings', langCode),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MyBookingsScreen(user: user))),
+          ),
+        ],
         AppDrawerItem(
           icon: Icons.inbox_rounded,
           label: tr('booking_requests', langCode),
@@ -409,80 +424,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           onTap: () => _showLanguageDialog(context),
         ),
       ],
-    );
-  }
-
-  void _showProfileMenu(BuildContext context, CustomUser? user) {
-    final lang = Provider.of<LanguageService>(context, listen: false);
-    final langCode = lang.locale.languageCode;
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: Colors.green[700],
-                  child: Text(
-                    user?.name?.substring(0, 1).toUpperCase() ?? user?.email?.substring(0, 1).toUpperCase() ?? 'U',
-                    style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user?.name ?? user?.email?.split('@')[0] ?? 'User',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        user?.phone ?? user?.email ?? '',
-                        style: TextStyle(color: Colors.grey[600], fontSize: 14),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Divider(color: Colors.grey[300]),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: Icon(Icons.language, color: Colors.green[700]),
-              title: Text(tr('select_language', langCode)),
-              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-              onTap: () {
-                Navigator.pop(context);
-                _showLanguageDialog(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.logout, color: Colors.red),
-              title: Text(tr('logout', langCode), style: const TextStyle(color: Colors.red)),
-              onTap: () {
-                Navigator.pop(context);
-                _auth.signOut();
-              },
-            ),
-          ],
-        ),
-      ),
     );
   }
 

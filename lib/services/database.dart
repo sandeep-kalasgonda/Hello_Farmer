@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/models/tractor.dart';
 
@@ -44,7 +45,7 @@ class DatabaseService {
         return Tractor.fromFirestore(doc);
       }).toList();
     } catch (e) {
-      print("Error mapping tractors: $e");
+      debugPrint("Error mapping tractors: $e");
       return [];
     }
   }
@@ -56,7 +57,7 @@ class DatabaseService {
     try {
       await bookingCollection.add(booking.toMap());
     } catch (e) {
-      print("Error creating booking: $e");
+      debugPrint("Error creating booking: $e");
       rethrow; // Rethrow the error to be handled by the UI
     }
   }
@@ -80,7 +81,7 @@ class DatabaseService {
         return Booking.fromFirestore(doc);
       }).toList();
     } catch (e) {
-      print("Error mapping bookings: $e");
+      debugPrint("Error mapping bookings: $e");
       return [];
     }
   }

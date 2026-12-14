@@ -155,7 +155,7 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
       Polygon(
         polygonId: const PolygonId('field'),
         points: points,
-        fillColor: Colors.green.withOpacity(0.3),
+        fillColor: Colors.green.withValues(alpha: 0.3),
         strokeColor: Colors.green,
         strokeWidth: 3,
       ),
@@ -292,7 +292,7 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: Colors.green.withOpacity(0.1),
+                            color: Colors.green.withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                           ),
                           child: Icon(_isDrawing ? Icons.gesture : Icons.touch_app, color: Colors.green[700], size: 20),

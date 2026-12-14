@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -16,7 +15,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/screens/profile_screen.dart';
-import 'package:hello_farmer/screens/tractor_detail_screen.dart';
 import 'package:hello_farmer/services/auth_service.dart';
 import 'package:hello_farmer/services/database.dart';
 import 'package:hello_farmer/services/language_service.dart';
@@ -47,7 +45,6 @@ class _MyHomePageState extends State<MyHomePage> {
   String _currentAddress = "Fetching location...";
   List<Tractor> _tractors = [];
   List<Tractor> _nearbyTractors = [];
-  Tractor? _selectedTractor;
   Position? _currentPosition;
   BitmapDescriptor? _tractorIcon;
 
@@ -174,7 +171,7 @@ class _MyHomePageState extends State<MyHomePage> {
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
         return [p.street, p.subLocality, p.locality]
-            .where((e) => e != null && e!.isNotEmpty)
+            .where((e) => e != null && e.isNotEmpty)
             .join(', ');
       }
     } catch (_) {}
@@ -209,7 +206,6 @@ class _MyHomePageState extends State<MyHomePage> {
                           position: LatLng(t.location.latitude, t.location.longitude),
                           icon: _tractorIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
                           infoWindow: InfoWindow(title: t.name, snippet: '₹${t.pricePerHour.toStringAsFixed(0)}/hr'),
-                          onTap: () => setState(() => _selectedTractor = t),
                         ))
                     .toSet();
               }
@@ -528,94 +524,6 @@ class _MyHomePageState extends State<MyHomePage> {
           onTap: () => _showLanguageDialog(context),
         ),
       ],
-    );
-  }
-
-  void _showProfileMenu(BuildContext context, CustomUser? user) {
-    final lang = Provider.of<LanguageService>(context, listen: false);
-    final langCode = lang.locale.languageCode;
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // User Profile Header
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: Colors.green[700],
-                  child: Text(
-                    user?.name?.substring(0, 1).toUpperCase() ?? user?.email?.substring(0, 1).toUpperCase() ?? 'U',
-                    style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user?.name ?? user?.email?.split('@')[0] ?? 'User',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        user?.phone ?? user?.email ?? '',
-                        style: TextStyle(color: Colors.grey[600], fontSize: 14),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Divider(color: Colors.grey[300]),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: Icon(Icons.event_note, color: Colors.green[700]),
-              title: Text(tr('my_bookings', langCode)),
-              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-              onTap: () {
-                Navigator.pop(context);
-                if (user != null) {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => MyBookingsScreen(user: user)));
-                }
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.language, color: Colors.green[700]),
-              title: Text(tr('select_language', langCode)),
-              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-              onTap: () {
-                Navigator.pop(context);
-                _showLanguageDialog(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.logout, color: Colors.red),
-              title: Text(tr('logout', langCode), style: const TextStyle(color: Colors.red)),
-              onTap: () {
-                Navigator.pop(context);
-                _auth.signOut();
-              },
-            ),
-          ],
-        ),
-      ),
     );
   }
 

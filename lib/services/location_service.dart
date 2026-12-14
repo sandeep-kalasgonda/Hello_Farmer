@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
@@ -24,7 +25,7 @@ class LocationService {
         'lastLocationUpdate': FieldValue.serverTimestamp(),
       });
     } catch (e) {
-      print('Error getting location: $e');
+      debugPrint('Error getting location: $e');
     }
 
     // Start continuous tracking
@@ -39,7 +40,7 @@ class LocationService {
         'tractorLocation': GeoPoint(position.latitude, position.longitude),
         'lastLocationUpdate': FieldValue.serverTimestamp(),
       });
-    }, onError: (Object e) => print('Location stream error: $e'));
+    }, onError: (Object e) => debugPrint('Location stream error: $e'));
   }
 
   Future<void> stopTracking(String bookingId) async {
