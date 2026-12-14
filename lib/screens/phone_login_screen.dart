@@ -24,6 +24,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   final _otpController = TextEditingController();
   final _nameController = TextEditingController();
   String? _verificationId;
+  int? _resendToken;
   bool _loading = false;
   String _error = '';
   int _resendIn = 0;
@@ -63,10 +64,12 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
 
     await _auth.verifyPhoneNumber(
       phoneNumber: _fullNumber,
-      onCodeSent: (verificationId) {
+      resendToken: _resendToken,
+      onCodeSent: (verificationId, resendToken) {
         if (!mounted) return;
         setState(() {
           _verificationId = verificationId;
+          _resendToken = resendToken;
           _loading = false;
         });
         _startResendTimer();
@@ -117,6 +120,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     _resendTimer?.cancel();
     setState(() {
       _verificationId = null;
+      _resendToken = null;
       _otpController.clear();
       _error = '';
       _resendIn = 0;
@@ -191,6 +195,11 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
           ),
           if (_codeSent) ...[
             const SizedBox(height: 12),
+            Text(
+              tr('otp_delay_hint', lang),
+              style: const TextStyle(color: AppColors.inkMuted, fontSize: 13),
+            ),
+            const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [

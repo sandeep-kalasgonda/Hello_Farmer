@@ -126,13 +126,15 @@ class AuthService {
   // Send OTP to phone
   Future<void> verifyPhoneNumber({
     required String phoneNumber,
-    required Function(String) onCodeSent,
+    required void Function(String verificationId, int? resendToken) onCodeSent,
     required Function(String) onError,
     required Function(PhoneAuthCredential) onAutoVerify,
+    int? resendToken,
   }) async {
     await _auth.verifyPhoneNumber(
       phoneNumber: phoneNumber,
       timeout: const Duration(seconds: 60),
+      forceResendingToken: resendToken,
       verificationCompleted: (PhoneAuthCredential credential) async {
         onAutoVerify(credential);
       },
@@ -140,7 +142,7 @@ class AuthService {
         onError(e.message ?? 'Verification failed');
       },
       codeSent: (String verificationId, int? resendToken) {
-        onCodeSent(verificationId);
+        onCodeSent(verificationId, resendToken);
       },
       codeAutoRetrievalTimeout: (String verificationId) {},
     );
