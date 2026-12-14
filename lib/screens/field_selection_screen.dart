@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:maps_toolkit/maps_toolkit.dart' as maps_toolkit;
 import 'package:hello_farmer/screens/tractor_list_screen.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:provider/provider.dart';
 
@@ -207,18 +208,16 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr(widget.serviceName.toLowerCase(), lang)),
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
         actions: [
           if (_polygonPoints.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.undo),
+              icon: const Icon(Icons.undo_rounded),
               onPressed: _undoLastPoint,
-              tooltip: 'Undo',
+              tooltip: tr('undo', lang),
             ),
           if (_polygonPoints.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.delete),
+              icon: const Icon(Icons.delete_outline_rounded),
               onPressed: _clearPolygon,
               tooltip: tr('clear', lang),
             ),
@@ -291,11 +290,11 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                       children: [
                         Container(
                           padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Colors.green.withValues(alpha: 0.1),
+                          decoration: const BoxDecoration(
+                            color: AppColors.primarySoft,
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(_isDrawing ? Icons.gesture : Icons.touch_app, color: Colors.green[700], size: 20),
+                          child: Icon(_isDrawing ? Icons.gesture : Icons.touch_app, color: AppColors.primary, size: 20),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -315,8 +314,8 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                               ),
                               if (_polygonPoints.isNotEmpty)
                                 Text(
-                                  '${_polygonPoints.length} points added',
-                                  style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                                  '${_polygonPoints.length} ${tr('points_added', lang)}',
+                                  style: const TextStyle(color: AppColors.inkMuted, fontSize: 12),
                                 ),
                             ],
                           ),
@@ -333,7 +332,7 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                             children: [
                               Text(
                                 tr('field_area', lang),
-                                style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                                style: const TextStyle(color: AppColors.inkMuted, fontSize: 12),
                               ),
                               Text(
                                 '${_areaInAcres.toStringAsFixed(2)} ${tr('acres', lang)}',
@@ -349,14 +348,14 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                             children: [
                               Text(
                                 tr('estimated_time', lang),
-                                style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                                style: const TextStyle(color: AppColors.inkMuted, fontSize: 12),
                               ),
                               Text(
                                 '${_estimatedHours.toStringAsFixed(1)} ${tr('hours', lang)}',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
-                                  color: Colors.green[700],
+                                  color: AppColors.primary,
                                 ),
                               ),
                             ],
@@ -375,14 +374,6 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
               left: 16,
               right: 16,
               child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green[700],
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(

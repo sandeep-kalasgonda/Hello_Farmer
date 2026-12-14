@@ -1,11 +1,19 @@
 import 'dart:async';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:hello_farmer/models/booking.dart';
 import 'package:hello_farmer/screens/chat_screen.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/services/location_service.dart';
+import 'package:hello_farmer/theme/app_theme.dart';
+import 'package:hello_farmer/theme/map_style.dart';
+import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/ui.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class TrackingScreen extends StatefulWidget {
@@ -25,52 +33,68 @@ class TrackingScreen extends StatefulWidget {
 }
 
 class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProviderStateMixin {
+  /// Typical road speed of a tractor, used for the ETA.
+  static const _tractorKmh = 20.0;
+
   final Completer<GoogleMapController> _controller = Completer();
+  late final AnimationController _animation = AnimationController(duration: const Duration(seconds: 2), vsync: this)
+    ..addListener(_onAnimationTick);
+  StreamSubscription<DocumentSnapshot>? _subscription;
+  Timer? _clock;
+
   LatLng? _tractorLocation;
-  LatLng? _previousTractorLocation;
-  StreamSubscription? _locationSubscription;
-  double? _distance;
-  int? _eta;
-  Set<Polyline> _polylines = {};
-  List<LatLng> _routePoints = [];
-  Set<Marker> _markers = {};
+  LatLng _animFrom = const LatLng(0, 0);
+  LatLng _animTo = const LatLng(0, 0);
+  DateTime? _lastUpdate;
   BitmapDescriptor? _tractorIcon;
-  late AnimationController _animationController;
-  Animation<double>? _animation;
-  String? _ownerPhone;
+  String? _otherPhone;
+  late String _otherName = _isOwner ? '' : widget.booking.tractorName;
+
+  bool get _isOwner => widget.currentUserId == widget.booking.ownerId;
+  String get _otherUserId => _isOwner ? widget.booking.userId : widget.booking.ownerId;
+  LatLng? get _field => widget.booking.fieldLocation == null
+      ? null
+      : LatLng(widget.booking.fieldLocation!.latitude, widget.booking.fieldLocation!.longitude);
+  String get _lang => Provider.of<LanguageService>(context, listen: false).locale.languageCode;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
-      duration: const Duration(seconds: 2),
-      vsync: this,
-    );
     _createTractorIcon();
+    _fetchOtherUser();
     _listenToTractorLocation();
-    _fetchOwnerPhone();
+    // The owner's phone is the tractor: (re)start sharing in case the app restarted since accepting.
+    if (_isOwner) LocationService().startTracking(widget.booking.id).catchError((_) {});
+    // Refreshes the "updated x min ago" label.
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
-  Future<void> _fetchOwnerPhone() async {
-    final doc = await FirebaseFirestore.instance.collection('users').doc(widget.booking.ownerId).get();
-    if (doc.exists) {
-      setState(() {
-        _ownerPhone = doc.data()?['phone'] as String?;
-      });
-    }
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    _clock?.cancel();
+    _animation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchOtherUser() async {
+    final doc = await FirebaseFirestore.instance.collection('users').doc(_otherUserId).get();
+    if (!doc.exists || !mounted) return;
+    setState(() {
+      _otherPhone = doc.data()?['phone'] as String?;
+      final name = (doc.data()?['name'] as String?)?.trim();
+      if (name != null && name.isNotEmpty) _otherName = name;
+    });
   }
 
   Future<void> _makeCall() async {
-    if (_ownerPhone == null || _ownerPhone!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Phone number not available')),
-      );
+    if (_otherPhone == null || _otherPhone!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('phone_not_available', _lang))));
       return;
     }
-    final uri = Uri.parse('tel:$_ownerPhone');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+    await launchUrl(Uri.parse('tel:$_otherPhone'), mode: LaunchMode.externalApplication);
   }
 
   Future<void> _createTractorIcon() async {
@@ -78,205 +102,120 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
     final canvas = Canvas(recorder);
     const size = 120.0;
 
-    final paint = Paint()..color = Colors.white;
-    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, paint);
-
-    final borderPaint = Paint()
-      ..color = const Color(0xFF2E7D32)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4;
-    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2 - 2, borderPaint);
-
-    final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    textPainter.text = const TextSpan(
-      text: '🚜',
-      style: TextStyle(fontSize: 60),
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      const Offset(size / 2, size / 2),
+      size / 2 - 2,
+      Paint()
+        ..color = AppColors.primary
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4,
     );
-    textPainter.layout();
-    textPainter.paint(
-      canvas,
-      Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2),
-    );
+    final textPainter = TextPainter(
+      textDirection: TextDirection.ltr,
+      text: const TextSpan(text: '🚜', style: TextStyle(fontSize: 60)),
+    )..layout();
+    textPainter.paint(canvas, Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2));
 
-    final picture = recorder.endRecording();
-    final img = await picture.toImage(size.toInt(), size.toInt());
+    final img = await recorder.endRecording().toImage(size.toInt(), size.toInt());
     final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
-    final buffer = byteData!.buffer.asUint8List();
-    
-    _tractorIcon = BitmapDescriptor.fromBytes(buffer);
+    if (!mounted) return;
+    setState(() => _tractorIcon = BitmapDescriptor.fromBytes(byteData!.buffer.asUint8List()));
   }
 
   void _listenToTractorLocation() {
-    _locationSubscription = FirebaseFirestore.instance
+    _subscription = FirebaseFirestore.instance
         .collection('bookings')
         .doc(widget.booking.id)
         .snapshots()
         .listen((snapshot) {
-      if (snapshot.exists && snapshot.data()?['tractorLocation'] != null) {
-        final location = snapshot.data()!['tractorLocation'] as GeoPoint;
-        final newLocation = LatLng(location.latitude, location.longitude);
-        
-        if (_tractorLocation != null) {
-          _previousTractorLocation = _tractorLocation;
-          _animateMarker(newLocation);
-        } else {
-          setState(() {
-            _tractorLocation = newLocation;
-            _calculateDistanceAndETA();
-            _updateMarkers();
-          });
-          _updateCamera();
-        }
+      final data = snapshot.data();
+      final point = data?['tractorLocation'] as GeoPoint?;
+      if (point == null || !mounted) return;
+
+      final next = LatLng(point.latitude, point.longitude);
+      _lastUpdate = (data?['lastLocationUpdate'] as Timestamp?)?.toDate() ?? DateTime.now();
+
+      if (_tractorLocation == null) {
+        setState(() => _tractorLocation = next);
+        _fitBounds();
+      } else {
+        _animFrom = _tractorLocation!;
+        _animTo = next;
+        _animation.forward(from: 0);
       }
     });
   }
 
-  void _animateMarker(LatLng newLocation) {
-    _animation = Tween<double>(begin: 0.0, end: 1.0).animate(_animationController)
-      ..addListener(() {
-        if (_previousTractorLocation != null && _tractorLocation != null) {
-          final lat = _previousTractorLocation!.latitude + 
-              (_animation!.value * (newLocation.latitude - _previousTractorLocation!.latitude));
-          final lng = _previousTractorLocation!.longitude + 
-              (_animation!.value * (newLocation.longitude - _previousTractorLocation!.longitude));
-          
-          setState(() {
-            _tractorLocation = LatLng(lat, lng);
-            _calculateDistanceAndETA();
-            _updateMarkers();
-          });
-        }
-      });
-    
-    _animationController.forward(from: 0.0);
-  }
-
-  void _calculateDistanceAndETA() {
-    if (_tractorLocation == null || widget.booking.fieldLocation == null) return;
-    
-    final distance = Geolocator.distanceBetween(
-      _tractorLocation!.latitude,
-      _tractorLocation!.longitude,
-      widget.booking.fieldLocation!.latitude,
-      widget.booking.fieldLocation!.longitude,
-    );
-    
+  void _onAnimationTick() {
+    final t = _animation.value;
     setState(() {
-      _distance = distance / 1000;
-      _eta = (distance / 1000 / 30 * 60).toInt();
-    });
-    
-    _drawRoute();
-  }
-
-  void _drawRoute() {
-    if (_tractorLocation == null || widget.booking.fieldLocation == null) return;
-
-    final fieldLatLng = LatLng(
-      widget.booking.fieldLocation!.latitude,
-      widget.booking.fieldLocation!.longitude,
-    );
-
-    _routePoints = [
-      _tractorLocation!,
-      fieldLatLng,
-    ];
-
-    setState(() {
-      _polylines = {
-        Polyline(
-          polylineId: const PolylineId('route'),
-          points: _routePoints,
-          color: Colors.blue.shade700,
-          width: 5,
-          geodesic: true,
-        ),
-      };
+      _tractorLocation = LatLng(
+        _animFrom.latitude + (_animTo.latitude - _animFrom.latitude) * t,
+        _animFrom.longitude + (_animTo.longitude - _animFrom.longitude) * t,
+      );
     });
   }
 
-  void _updateMarkers() {
-    if (_tractorLocation == null) return;
-
-    final fieldLatLng = widget.booking.fieldLocation != null
-        ? LatLng(
-            widget.booking.fieldLocation!.latitude,
-            widget.booking.fieldLocation!.longitude,
-          )
-        : const LatLng(28.6139, 77.2090);
-
-    setState(() {
-      _markers = {
-        Marker(
-          markerId: const MarkerId('tractor'),
-          position: _tractorLocation!,
-          icon: _tractorIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
-          anchor: const Offset(0.5, 0.5),
-          flat: true,
-        ),
-        Marker(
-          markerId: const MarkerId('field'),
-          position: fieldLatLng,
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
-        ),
-      };
-    });
-  }
-
-  Future<void> _updateCamera() async {
-    if (_tractorLocation == null || widget.booking.fieldLocation == null) return;
-    
+  Future<void> _fitBounds() async {
+    final tractor = _tractorLocation;
+    final field = _field;
     final controller = await _controller.future;
+    if (tractor == null && field == null) return;
+    if (tractor == null || field == null) {
+      controller.animateCamera(CameraUpdate.newLatLngZoom(tractor ?? field!, 15));
+      return;
+    }
     controller.animateCamera(CameraUpdate.newLatLngBounds(
       LatLngBounds(
         southwest: LatLng(
-          _tractorLocation!.latitude < widget.booking.fieldLocation!.latitude
-              ? _tractorLocation!.latitude
-              : widget.booking.fieldLocation!.latitude,
-          _tractorLocation!.longitude < widget.booking.fieldLocation!.longitude
-              ? _tractorLocation!.longitude
-              : widget.booking.fieldLocation!.longitude,
+          tractor.latitude < field.latitude ? tractor.latitude : field.latitude,
+          tractor.longitude < field.longitude ? tractor.longitude : field.longitude,
         ),
         northeast: LatLng(
-          _tractorLocation!.latitude > widget.booking.fieldLocation!.latitude
-              ? _tractorLocation!.latitude
-              : widget.booking.fieldLocation!.latitude,
-          _tractorLocation!.longitude > widget.booking.fieldLocation!.longitude
-              ? _tractorLocation!.longitude
-              : widget.booking.fieldLocation!.longitude,
+          tractor.latitude > field.latitude ? tractor.latitude : field.latitude,
+          tractor.longitude > field.longitude ? tractor.longitude : field.longitude,
         ),
       ),
-      100,
+      120,
     ));
   }
 
-  @override
-  void dispose() {
-    _locationSubscription?.cancel();
-    _animationController.dispose();
-    super.dispose();
+  String _updatedLabel(String lang) {
+    final last = _lastUpdate;
+    if (last == null) return '';
+    final minutes = DateTime.now().difference(last).inMinutes;
+    if (minutes < 1) return tr('updated_just_now', lang);
+    return tr('updated_min_ago', lang).replaceFirst('{n}', '$minutes');
   }
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageService>(context).locale.languageCode;
+    final tractor = _tractorLocation;
+    final field = _field;
+    final distanceMeters = tractor != null && field != null
+        ? Geolocator.distanceBetween(tractor.latitude, tractor.longitude, field.latitude, field.longitude)
+        : null;
+    final etaMinutes = distanceMeters == null ? null : (distanceMeters / 1000 / _tractorKmh * 60).round();
+    final arrived = distanceMeters != null && distanceMeters < 100;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Track Tractor'),
+        title: Text(tr('track', lang)),
         actions: [
+          IconButton(tooltip: tr('call', lang), icon: const Icon(Icons.call_outlined), onPressed: _makeCall),
           IconButton(
-            icon: const Icon(Icons.call),
-            onPressed: _makeCall,
-          ),
-          IconButton(
-            icon: const Icon(Icons.chat_bubble_outline),
+            tooltip: tr('chat', lang),
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (_) => ChatScreen(
                   currentUserId: widget.currentUserId,
                   currentUserName: widget.currentUserName,
-                  otherUserId: widget.booking.ownerId,
-                  otherUserName: widget.booking.tractorName,
+                  otherUserId: _otherUserId,
+                  otherUserName: _otherName,
                 ),
               ),
             ),
@@ -286,126 +225,167 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
       body: Stack(
         children: [
           GoogleMap(
-            initialCameraPosition: CameraPosition(
-              target: widget.booking.fieldLocation != null
-                  ? LatLng(
-                      widget.booking.fieldLocation!.latitude,
-                      widget.booking.fieldLocation!.longitude,
-                    )
-                  : const LatLng(28.6139, 77.2090),
-              zoom: 14,
-            ),
-            onMapCreated: (controller) => _controller.complete(controller),
-            markers: _markers,
+            initialCameraPosition: CameraPosition(target: field ?? const LatLng(20.5937, 78.9629), zoom: field == null ? 4.5 : 14),
+            style: cleanMapStyle,
+            onMapCreated: (controller) {
+              if (!_controller.isCompleted) _controller.complete(controller);
+            },
+            markers: {
+              if (tractor != null)
+                Marker(
+                  markerId: const MarkerId('tractor'),
+                  position: tractor,
+                  icon: _tractorIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+                  anchor: const Offset(0.5, 0.5),
+                  flat: true,
+                ),
+              if (field != null)
+                Marker(
+                  markerId: const MarkerId('field'),
+                  position: field,
+                  icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
+                ),
+            },
+            polylines: {
+              if (tractor != null && field != null)
+                Polyline(
+                  polylineId: const PolylineId('route'),
+                  points: [tractor, field],
+                  color: AppColors.primary,
+                  width: 4,
+                  geodesic: true,
+                  patterns: [PatternItem.dash(24), PatternItem.gap(12)],
+                ),
+            },
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
-            polylines: _polylines,
+            mapToolbarEnabled: false,
           ),
           Positioned(
-            top: 16,
+            right: 16,
+            bottom: 200,
+            child: FloatingCircleButton(icon: Icons.center_focus_strong_rounded, onTap: _fitBounds),
+          ),
+          Positioned(
             left: 16,
             right: 16,
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.green[50],
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(Icons.agriculture, color: Colors.green[700], size: 32),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.booking.tractorName,
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              widget.booking.status.toUpperCase(),
-                              style: TextStyle(
-                                color: Colors.green[700],
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_distance != null && _eta != null) ...[
-                    const SizedBox(height: 16),
-                    const Divider(),
-                    const SizedBox(height: 16),
+            bottom: 16,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  boxShadow: AppShadows.floating,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        Column(
-                          children: [
-                            Text(
-                              '${_distance!.toStringAsFixed(1)} km',
-                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Distance',
-                              style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                            ),
-                          ],
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.primarySoft,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: const Icon(Icons.agriculture_rounded, color: AppColors.primary, size: 26),
                         ),
-                        Container(width: 1, height: 40, color: Colors.grey[300]),
-                        Column(
-                          children: [
-                            Text(
-                              '$_eta min',
-                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'ETA',
-                              style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                            ),
-                          ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.booking.tractorName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                              ),
+                              if (_otherName.isNotEmpty && _isOwner)
+                                Text(_otherName, style: const TextStyle(color: AppColors.inkMuted, fontSize: 13)),
+                            ],
+                          ),
                         ),
+                        StatusPill(status: widget.booking.status, lang: lang),
                       ],
                     ),
+                    const Divider(height: 24),
+                    if (tractor == null)
+                      Row(
+                        children: [
+                          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              tr(_isOwner ? 'sharing_location' : 'waiting_for_location', lang),
+                              style: const TextStyle(color: AppColors.inkMuted),
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      if (arrived)
+                        Pill(
+                          label: tr('tractor_arrived', lang),
+                          icon: Icons.check_circle_rounded,
+                          color: AppColors.primary,
+                          background: AppColors.primarySoft,
+                        )
+                      else if (distanceMeters != null)
+                        Row(
+                          children: [
+                            Expanded(child: _Stat(value: formatDistance(distanceMeters), label: tr('distance', lang))),
+                            Container(width: 1, height: 36, color: AppColors.outline),
+                            Expanded(child: _Stat(value: '~$etaMinutes min', label: tr('eta', lang))),
+                          ],
+                        ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Icon(
+                            _isOwner ? Icons.wifi_tethering_rounded : Icons.access_time_rounded,
+                            size: 14,
+                            color: AppColors.inkFaint,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              _isOwner ? '${tr('sharing_location', lang)} · ${_updatedLabel(lang)}' : _updatedLabel(lang),
+                              style: const TextStyle(color: AppColors.inkFaint, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ),
-          Positioned(
-            bottom: 16,
-            right: 16,
-            child: FloatingActionButton(
-              onPressed: _updateCamera,
-              backgroundColor: Colors.white,
-              child: const Icon(Icons.my_location, color: Colors.black),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final String value;
+  final String label;
+
+  const _Stat({required this.value, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 2),
+        Text(label, style: const TextStyle(color: AppColors.inkMuted, fontSize: 12)),
+      ],
     );
   }
 }
