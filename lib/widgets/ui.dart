@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:hello_farmer/services/tractor_photo_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
 
@@ -14,26 +17,49 @@ class TractorAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final placeholder = Container(
-      width: size,
-      height: size,
-      color: AppColors.primarySoft,
-      child: Icon(Icons.agriculture_rounded, color: AppColors.primary, size: size * 0.5),
-    );
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.md),
-      child: imageUrl.isEmpty
-          ? placeholder
-          : Image.network(
-              imageUrl,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => placeholder,
-              frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
-                  frame == null && !wasSynchronouslyLoaded ? placeholder : child,
-            ),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: TractorImage(imageUrl: imageUrl, iconSize: size * 0.5),
+      ),
+    );
+  }
+}
+
+/// Fills its box with a tractor photo: an https link or a stored `photo:` reference.
+class TractorImage extends StatelessWidget {
+  final String imageUrl;
+  final double iconSize;
+
+  const TractorImage({super.key, required this.imageUrl, this.iconSize = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    final placeholder = Container(
+      color: AppColors.primarySoft,
+      alignment: Alignment.center,
+      child: Icon(Icons.agriculture_rounded, color: AppColors.primary, size: iconSize),
+    );
+
+    if (imageUrl.isEmpty) return placeholder;
+
+    if (TractorPhotoService.isStoredPhoto(imageUrl)) {
+      return FutureBuilder<Uint8List?>(
+        future: TractorPhotoService().load(imageUrl),
+        builder: (context, snapshot) => snapshot.data == null
+            ? placeholder
+            : Image.memory(snapshot.data!, fit: BoxFit.cover, gaplessPlayback: true),
+      );
+    }
+
+    return Image.network(
+      imageUrl,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => placeholder,
+      frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
+          frame == null && !wasSynchronouslyLoaded ? placeholder : child,
     );
   }
 }

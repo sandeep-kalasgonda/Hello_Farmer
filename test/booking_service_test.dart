@@ -16,6 +16,26 @@ Booking _booking({required String status, DateTime? expiresAt}) => Booking(
     );
 
 void main() {
+  group('farmer cancellation window', () {
+    final start = DateTime(2030, 5, 10, 9);
+
+    test('pending requests can always be withdrawn', () {
+      expect(BookingService.farmerCanCancel(_booking(status: 'pending'), start), isTrue);
+    });
+
+    test('confirmed bookings close 2 hours before the start', () {
+      final booking = _booking(status: 'confirmed');
+      expect(BookingService.farmerCancelDeadline(booking), DateTime(2030, 5, 10, 7));
+      expect(BookingService.farmerCanCancel(booking, DateTime(2030, 5, 10, 6, 59)), isTrue);
+      expect(BookingService.farmerCanCancel(booking, DateTime(2030, 5, 10, 7)), isFalse);
+    });
+
+    test('finished or cancelled bookings cannot be cancelled', () {
+      expect(BookingService.farmerCanCancel(_booking(status: 'completed'), DateTime(2030)), isFalse);
+      expect(BookingService.farmerCanCancel(_booking(status: 'cancelled'), DateTime(2030)), isFalse);
+    });
+  });
+
   group('slot ids', () {
     test('are zero-padded and sortable by time', () {
       expect(BookingService.slotId(DateTime(2030, 1, 5, 7)), '2030010507');

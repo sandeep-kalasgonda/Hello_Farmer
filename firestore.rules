@@ -49,7 +49,8 @@ service cloud.firestore {
             && booking.status == 'pending'
             && request.resource.data.userId == request.auth.uid
             && request.resource.data.ownerId == booking.ownerId
-            && request.resource.data.holdUntil == booking.expiresAt;
+            && request.resource.data.holdUntil == booking.expiresAt
+            && !(request.resource.data.day in get(/databases/$(database)/documents/tractors/$(tractorId)).data.get('blockedDays', []));
         }
 
         allow read: if signedIn();
@@ -71,14 +72,25 @@ service cloud.firestore {
     match /bookings/{bookingId} {
       function ownerUpdate() {
         return request.auth.uid == resource.data.ownerId
-          && changedKeys().hasOnly(['status', 'tractorLocation', 'lastLocationUpdate'])
-          && request.resource.data.status in [resource.data.status, 'confirmed', 'cancelled', 'completed'];
+          && changedKeys().hasOnly(['status', 'tractorLocation', 'lastLocationUpdate', 'cancelledBy', 'cancelReason', 'cancelledAt'])
+          && request.resource.data.status in [resource.data.status, 'confirmed', 'cancelled', 'completed']
+          && request.resource.data.get('cancelledBy', 'owner') == 'owner';
+      }
+
+      // Pending requests can always be withdrawn; confirmed ones until 2 hours before the start.
+      function farmerCancel() {
+        return changedKeys().hasOnly(['status', 'cancelledBy', 'cancelReason', 'cancelledAt'])
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.get('cancelledBy', 'farmer') == 'farmer'
+          && (resource.data.status == 'pending'
+              || (resource.data.status == 'confirmed'
+                  && request.time < resource.data.startTime - duration.value(2, 'h')));
       }
 
       function farmerUpdate() {
         return request.auth.uid == resource.data.userId
           && (
-            (changedKeys().hasOnly(['status']) && request.resource.data.status == 'cancelled')
+            farmerCancel()
             || (changedKeys().hasOnly(['rating', 'review', 'ratedAt'])
                 && resource.data.status == 'completed'
                 && !('rating' in resource.data))
@@ -93,6 +105,16 @@ service cloud.firestore {
         && request.resource.data.ownerId
           == get(/databases/$(database)/documents/tractors/$(request.resource.data.tractorId)).data.ownerId;
       allow update: if signedIn() && (ownerUpdate() || farmerUpdate());
+    }
+
+    // Compressed tractor photos; see TractorPhotoService.
+    match /tractor_photos/{photoId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() <= 800 * 1024;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
     }
 
     match /notifications/{notificationId} {

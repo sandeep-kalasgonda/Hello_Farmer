@@ -24,6 +24,10 @@ class BookingService {
   /// How long an unanswered request keeps its hours reserved.
   static const pendingHold = Duration(hours: 12);
 
+  /// Farmers can cancel a confirmed booking until this long before it starts
+  /// (mirrored in firestore.rules).
+  static const farmerCancelCutoff = Duration(hours: 2);
+
   final FirebaseFirestore _db;
 
   BookingService({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
@@ -55,6 +59,13 @@ class BookingService {
     return holdUntil == null || holdUntil.isAfter(now);
   }
 
+  /// Last moment the farmer may cancel [booking] themselves.
+  static DateTime farmerCancelDeadline(Booking booking) => booking.startTime.subtract(farmerCancelCutoff);
+
+  static bool farmerCanCancel(Booking booking, DateTime now) =>
+      booking.status == 'pending' ||
+      (booking.status == 'confirmed' && now.isBefore(farmerCancelDeadline(booking)));
+
   CollectionReference<Map<String, dynamic>> _slots(String tractorId) =>
       _db.collection('tractors').doc(tractorId).collection('slots');
 
@@ -66,6 +77,26 @@ class BookingService {
       for (final doc in snapshot.docs)
         if (slotBlocks(doc.data(), now)) (doc.data()['start'] as Timestamp).toDate(),
     };
+  }
+
+  /// Day keys from [from] to [to] (inclusive) that have at least one booked or held hour.
+  Future<Set<String>> bookedDays(String tractorId, DateTime from, DateTime to) async {
+    final snapshot = await _slots(tractorId)
+        .where('day', isGreaterThanOrEqualTo: dayKey(from))
+        .where('day', isLessThanOrEqualTo: dayKey(to))
+        .get();
+    final now = DateTime.now();
+    return {
+      for (final doc in snapshot.docs)
+        if (slotBlocks(doc.data(), now)) doc.data()['day'] as String,
+    };
+  }
+
+  /// Owner marks [day] unavailable (or available again) for new bookings.
+  Future<void> setDayBlocked(String tractorId, DateTime day, bool blocked) {
+    return _db.collection('tractors').doc(tractorId).update({
+      'blockedDays': blocked ? FieldValue.arrayUnion([dayKey(day)]) : FieldValue.arrayRemove([dayKey(day)]),
+    });
   }
 
   /// Saves [booking] (its `id` is ignored) and locks its hours. Returns the new booking id.
@@ -123,9 +154,14 @@ class BookingService {
     });
   }
 
-  /// Rejecting or cancelling frees the booking's hours.
-  Future<void> cancel(Booking booking) async {
-    await _db.collection('bookings').doc(booking.id).update({'status': 'cancelled'});
+  /// Rejecting or cancelling frees the booking's hours. [by] is 'farmer' or 'owner'.
+  Future<void> cancel(Booking booking, {required String by, String? reason}) async {
+    await _db.collection('bookings').doc(booking.id).update({
+      'status': 'cancelled',
+      'cancelledBy': by,
+      if (reason != null && reason.trim().isNotEmpty) 'cancelReason': reason.trim(),
+      'cancelledAt': FieldValue.serverTimestamp(),
+    });
 
     for (final hour in hourStarts(booking.startTime, booking.endTime)) {
       final ref = _slots(booking.tractorId).doc(slotId(hour));

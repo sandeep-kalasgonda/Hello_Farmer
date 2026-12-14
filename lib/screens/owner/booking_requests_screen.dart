@@ -11,6 +11,7 @@ import 'package:hello_farmer/screens/chat_screen.dart';
 import 'package:hello_farmer/screens/tracking_screen.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/cancel_reason_sheet.dart';
 import 'package:hello_farmer/widgets/loading_widget.dart';
 import 'package:hello_farmer/widgets/ui.dart';
 import 'package:provider/provider.dart';
@@ -30,7 +31,7 @@ class BookingRequestsScreen extends StatelessWidget {
     'completed': 'marked as completed',
   };
 
-  Future<void> _updateStatus(BuildContext context, Booking booking, String status) async {
+  Future<void> _updateStatus(BuildContext context, Booking booking, String status, [String? reason]) async {
     final messenger = ScaffoldMessenger.of(context);
     final bookings = BookingService();
     try {
@@ -38,7 +39,7 @@ class BookingRequestsScreen extends StatelessWidget {
         case 'confirmed':
           await bookings.confirm(booking);
         case 'cancelled':
-          await bookings.cancel(booking);
+          await bookings.cancel(booking, by: 'owner', reason: reason);
         case 'completed':
           await bookings.complete(booking);
       }
@@ -54,18 +55,22 @@ class BookingRequestsScreen extends StatelessWidget {
     try {
       if (status == 'confirmed') {
         await LocationService().startTracking(booking.id);
-      } else if (status == 'completed') {
+      } else if (status == 'completed' || status == 'cancelled') {
         await LocationService().stopTracking(booking.id);
       }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Location tracking unavailable: $e')));
     }
 
+    // Cancelling an accepted job reads differently to the farmer than rejecting a request.
+    final wasAccepted = status == 'cancelled' && booking.status == 'confirmed';
     try {
       await NotificationService().createNotification(
         userId: booking.userId,
-        title: _statusTitles[status]!,
-        message: 'Your booking for ${booking.tractorName} has been ${_statusVerbs[status]}',
+        title: wasAccepted ? 'Booking Cancelled' : _statusTitles[status]!,
+        message: 'Your booking for ${booking.tractorName} has been '
+            '${wasAccepted ? 'cancelled by the owner' : _statusVerbs[status]}'
+            '${reason != null ? '. Reason: $reason' : ''}',
         type: 'booking_$status',
         bookingId: booking.id,
       );
@@ -122,7 +127,7 @@ class BookingRequestsScreen extends StatelessWidget {
                 itemBuilder: (context, index) => _RequestCard(
                   booking: bookings[index],
                   lang: lang,
-                  onAction: (status) => _updateStatus(context, bookings[index], status),
+                  onAction: (status, [reason]) => _updateStatus(context, bookings[index], status, reason),
                   onTrack: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -164,7 +169,7 @@ class BookingRequestsScreen extends StatelessWidget {
 class _RequestCard extends StatefulWidget {
   final Booking booking;
   final String lang;
-  final Future<void> Function(String status) onAction;
+  final Future<void> Function(String status, [String? reason]) onAction;
   final VoidCallback onTrack;
   final void Function(String farmerName) onChat;
 
@@ -185,10 +190,23 @@ class _RequestCardState extends State<_RequestCard> {
       FirebaseFirestore.instance.collection('users').doc(widget.booking.userId).get();
   bool _busy = false;
 
-  Future<void> _act(String status) async {
+  Future<void> _act(String status, [String? reason]) async {
     setState(() => _busy = true);
-    await widget.onAction(status);
+    await widget.onAction(status, reason);
     if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _cancelWithReason({required bool isReject}) async {
+    final lang = widget.lang;
+    final reason = await showCancelReasonSheet(
+      context,
+      lang: lang,
+      title: tr(isReject ? 'reject_request' : 'cancel_job', lang),
+      message: tr(isReject ? 'reject_message' : 'cancel_job_message', lang),
+      reasonKeys: const ['reason_not_available', 'reason_too_far', 'reason_repair', 'reason_weather'],
+      confirmLabel: tr(isReject ? 'reject' : 'cancel_job', lang),
+    );
+    if (reason != null) await _act('cancelled', reason);
   }
 
   @override
@@ -320,7 +338,7 @@ class _RequestCardState extends State<_RequestCard> {
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: _busy ? null : () => _act('cancelled'),
+                        onPressed: _busy ? null : () => _cancelWithReason(isReject: true),
                         style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
                         child: Text(tr('reject', lang)),
                       ),
@@ -363,6 +381,13 @@ class _RequestCardState extends State<_RequestCard> {
                     onPressed: _busy ? null : () => _act('completed'),
                     icon: const Icon(Icons.task_alt_rounded),
                     label: Text(tr('mark_completed', lang)),
+                  ),
+                ),
+                Center(
+                  child: TextButton(
+                    onPressed: _busy ? null : () => _cancelWithReason(isReject: false),
+                    style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                    child: Text(tr('cancel_job', lang)),
                   ),
                 ),
               ],

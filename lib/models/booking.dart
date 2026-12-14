@@ -17,6 +17,9 @@ class Booking {
   final int? rating;
   final String? review;
   final DateTime? expiresAt;
+  /// 'farmer' or 'owner' for cancelled bookings.
+  final String? cancelledBy;
+  final String? cancelReason;
 
   Booking({
     required this.id,
@@ -35,6 +38,8 @@ class Booking {
     this.rating,
     this.review,
     this.expiresAt,
+    this.cancelledBy,
+    this.cancelReason,
   });
 
   /// A pending request the owner didn't answer in time; its hours are free again.
@@ -63,6 +68,8 @@ class Booking {
       rating: data['rating'],
       review: data['review'],
       expiresAt: (data['expiresAt'] as Timestamp?)?.toDate(),
+      cancelledBy: data['cancelledBy'],
+      cancelReason: data['cancelReason'],
     );
   }
 

@@ -63,11 +63,26 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
 
     if (!mounted) return;
 
+    final today = DateUtils.dateOnly(DateTime.now());
+    final lastDay = today.add(const Duration(days: 30));
+    bool isOpen(DateTime day) => !widget.tractor.blockedDays.contains(BookingService.dayKey(day));
+    final firstOpen = [
+      for (var d = today; !d.isAfter(lastDay); d = d.add(const Duration(days: 1))) d,
+    ].where(isOpen).firstOrNull;
+
+    if (firstOpen == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('no_open_days', Provider.of<LanguageService>(context, listen: false).locale.languageCode))),
+      );
+      return;
+    }
+
     final DateTime? pickedDate = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
+      initialDate: firstOpen,
+      firstDate: today,
+      lastDate: lastDay,
+      selectableDayPredicate: isOpen,
     );
 
     if (pickedDate == null || !mounted) return;
@@ -156,14 +171,7 @@ class _TractorDetailScreenState extends State<TractorDetailScreen> {
               ),
             ),
             flexibleSpace: FlexibleSpaceBar(
-              background: Image.network(
-                tractor.imageUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  color: AppColors.primarySoft,
-                  child: const Icon(Icons.agriculture_rounded, size: 96, color: AppColors.primary),
-                ),
-              ),
+              background: TractorImage(imageUrl: tractor.imageUrl, iconSize: 96),
             ),
           ),
           SliverToBoxAdapter(

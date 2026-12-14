@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/screens/owner/add_tractor_screen.dart';
+import 'package:hello_farmer/screens/owner/availability_screen.dart';
+import 'package:hello_farmer/services/booking_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
@@ -145,6 +147,19 @@ class _OwnedTractorCard extends StatelessWidget {
                   ),
                 ),
                 Switch(value: tractor.isAvailable, onChanged: (v) => _setAvailable(context, v)),
+                IconButton(
+                  tooltip: tr('availability', lang),
+                  icon: Badge(
+                    isLabelVisible: tractor.blockedDays.any((day) => day.compareTo(BookingService.dayKey(DateTime.now())) >= 0),
+                    smallSize: 8,
+                    backgroundColor: AppColors.danger,
+                    child: const Icon(Icons.event_busy_outlined),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AvailabilityScreen(tractor: tractor)),
+                  ),
+                ),
                 IconButton(
                   tooltip: tr('edit_tractor', lang),
                   icon: const Icon(Icons.edit_outlined),

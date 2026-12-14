@@ -18,6 +18,8 @@ class Tractor {
   final double ratingSum;
   final int ratingCount;
   final double legacyRating;
+  /// Days the owner marked unavailable, as yyyyMMdd keys.
+  final Set<String> blockedDays;
 
   Tractor({
     required this.id,
@@ -37,6 +39,7 @@ class Tractor {
     this.ratingSum = 0,
     this.ratingCount = 0,
     this.legacyRating = 0,
+    this.blockedDays = const {},
   });
 
   double get rating => ratingCount > 0 ? ratingSum / ratingCount : legacyRating;
@@ -68,6 +71,7 @@ class Tractor {
       ratingSum: (data['ratingSum'] ?? 0).toDouble(),
       ratingCount: data['ratingCount'] ?? 0,
       legacyRating: (data['rating'] ?? 0.0).toDouble(),
+      blockedDays: Set<String>.from(data['blockedDays'] ?? const []),
     );
   }
 }

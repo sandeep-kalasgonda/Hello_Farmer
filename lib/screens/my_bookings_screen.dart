@@ -4,8 +4,10 @@ import 'package:hello_farmer/models/user.dart';
 import 'package:hello_farmer/services/booking_service.dart';
 import 'package:hello_farmer/services/database.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/services/notification_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/cancel_reason_sheet.dart';
 import 'package:hello_farmer/widgets/loading_widget.dart';
 import 'package:hello_farmer/widgets/ui.dart';
 import 'package:hello_farmer/screens/tracking_screen.dart';
@@ -191,6 +193,24 @@ class MyBookingsScreen extends StatelessWidget {
               ],
             ),
           ],
+          if (booking.status == 'cancelled' && booking.cancelledBy != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.dangerSoft,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+              child: Text(
+                [
+                  tr(booking.cancelledBy == 'owner' ? 'cancelled_by_owner' : 'cancelled_by_you', lang),
+                  if (booking.cancelReason != null) booking.cancelReason!,
+                ].join(': '),
+                style: const TextStyle(fontSize: 13, color: AppColors.danger, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
           if (booking.status == 'completed') ...[
             const SizedBox(height: 12),
             if (booking.rating != null)
@@ -261,11 +281,28 @@ class MyBookingsScreen extends StatelessWidget {
               ],
             ),
             Center(
-              child: TextButton(
-                onPressed: () => _cancelBooking(context, booking, lang),
-                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-                child: Text(tr('cancel_booking', lang)),
-              ),
+              child: BookingService.farmerCanCancel(booking, now)
+                  ? Column(
+                      children: [
+                        if (booking.status == 'confirmed')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Text(
+                              '${tr('free_cancel_until', lang)} ${DateFormat('h:mm a, d MMM').format(BookingService.farmerCancelDeadline(booking))}',
+                              style: textTheme.bodySmall,
+                            ),
+                          ),
+                        TextButton(
+                          onPressed: () => _cancelBooking(context, booking, lang),
+                          style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                          child: Text(tr('cancel_booking', lang)),
+                        ),
+                      ],
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(tr('cancel_closed', lang), textAlign: TextAlign.center, style: textTheme.bodySmall),
+                    ),
             ),
           ],
         ],
@@ -339,44 +376,34 @@ class MyBookingsScreen extends StatelessWidget {
   }
 
   Future<void> _cancelBooking(BuildContext context, Booking booking, String lang) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('cancel_booking_title', lang)),
-        content: Text(tr('cancel_booking_confirm', lang)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('no', lang)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: Text(tr('yes_cancel', lang)),
-          ),
-        ],
-      ),
+    final messenger = ScaffoldMessenger.of(context);
+    final reason = await showCancelReasonSheet(
+      context,
+      lang: lang,
+      title: tr('cancel_booking_title', lang),
+      message: tr('cancel_booking_confirm', lang),
+      reasonKeys: const ['reason_plans_changed', 'reason_found_other', 'reason_weather', 'reason_mistake'],
+      confirmLabel: tr('yes_cancel', lang),
     );
-
-    if (confirmed != true) return;
+    if (reason == null) return;
 
     try {
-      await BookingService().cancel(booking);
-
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(tr('booking_cancelled', lang)),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
+      await BookingService().cancel(booking, by: 'farmer', reason: reason);
+      messenger.showSnackBar(SnackBar(content: Text(tr('booking_cancelled', lang))));
     } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${tr('failed_to_cancel', lang)}: $e')),
-        );
-      }
+      messenger.showSnackBar(SnackBar(content: Text('${tr('failed_to_cancel', lang)}: $e')));
+      return;
     }
+
+    try {
+      await NotificationService().createNotification(
+        userId: booking.ownerId,
+        title: 'Booking cancelled',
+        message: '${user.name ?? 'The farmer'} cancelled ${booking.tractorName} on '
+            '${DateFormat('d MMM, h a').format(booking.startTime)}. Reason: $reason',
+        type: 'booking_cancelled',
+        bookingId: booking.id,
+      );
+    } catch (_) {}
   }
 }

@@ -12,9 +12,12 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:hello_farmer/constants/app_constants.dart';
 import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/services/tractor_photo_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/theme/map_style.dart';
 import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/widgets/ui.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 /// Adds a new tractor, or edits [tractor] when one is passed in.
@@ -36,11 +39,9 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
     'seeding': 300,
     'spraying': 250,
   };
-  static const _defaultImage = 'https://images.unsplash.com/photo-1625246333195-78d9c38ad449?w=400';
 
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _imageController = TextEditingController();
   final _searchController = TextEditingController();
   final _phoneController = TextEditingController();
   final Completer<GoogleMapController> _mapController = Completer();
@@ -50,6 +51,7 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
   LatLng? _selectedLocation;
   bool _saving = false;
   bool _searching = false;
+  Uint8List? _newPhoto;
 
   bool get _isEditing => widget.tractor != null;
   String get _lang => Provider.of<LanguageService>(context, listen: false).locale.languageCode;
@@ -66,7 +68,6 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
     if (tractor != null) {
       _nameController.text = tractor.name;
       _phoneController.text = tractor.ownerPhone.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^91(?=\d{10}$)'), '');
-      if (tractor.imageUrl != _defaultImage) _imageController.text = tractor.imageUrl;
       _selectedServices.addAll(tractor.services.where(_defaultPrices.containsKey));
       _selectedLocation = LatLng(tractor.location.latitude, tractor.location.longitude);
     } else {
@@ -78,7 +79,6 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
   @override
   void dispose() {
     _nameController.dispose();
-    _imageController.dispose();
     _searchController.dispose();
     _phoneController.dispose();
     for (final c in _priceControllers.values) {
@@ -130,6 +130,47 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
     }
   }
 
+  Future<void> _pickPhoto() async {
+    final lang = _lang;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined, color: AppColors.primary),
+                title: Text(tr('take_photo', lang)),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined, color: AppColors.primary),
+                title: Text(tr('choose_from_gallery', lang)),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null) return;
+
+    try {
+      final file = await ImagePicker().pickImage(source: source, maxWidth: 1280, maxHeight: 1280, imageQuality: 70);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > TractorPhotoService.maxBytes) {
+        _showError(tr('photo_too_large', lang));
+        return;
+      }
+      if (mounted) setState(() => _newPhoto = bytes);
+    } catch (e) {
+      _showError('${tr('error', lang)}: $e');
+    }
+  }
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: AppColors.danger));
   }
@@ -159,6 +200,8 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
       final servicePrices = {for (final s in services) s: int.parse(_priceControllers[s]!.text)};
       final avgPrice = servicePrices.values.reduce((a, b) => a + b) / servicePrices.length;
       final phone = _phoneController.text.trim();
+      final oldImage = widget.tractor?.imageUrl ?? '';
+      final imageUrl = _newPhoto != null ? await TractorPhotoService().upload(_newPhoto!, user.uid) : oldImage;
 
       final fields = <String, dynamic>{
         'name': _nameController.text.trim(),
@@ -166,7 +209,7 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
         'pricePerHour': avgPrice,
         'services': services,
         'servicePrices': servicePrices,
-        'imageUrl': _imageController.text.trim().isEmpty ? _defaultImage : _imageController.text.trim(),
+        'imageUrl': imageUrl,
         'ownerName': userData[AppConstants.userNameField] ?? '',
         'ownerPhone': phone.isEmpty ? (userData[AppConstants.userPhoneField] ?? '') : '+91$phone',
         'location': GeoPoint(_selectedLocation!.latitude, _selectedLocation!.longitude),
@@ -176,6 +219,7 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
       final tractors = FirebaseFirestore.instance.collection('tractors');
       if (_isEditing) {
         await tractors.doc(widget.tractor!.id).update(fields);
+        if (imageUrl != oldImage) await TractorPhotoService().delete(oldImage).catchError((_) {});
       } else {
         await tractors.add({
           ...fields,
@@ -218,6 +262,55 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
+            _Section(
+              title: tr('tractor_photo', lang),
+              subtitle: tr('tractor_photo_hint', lang),
+              child: InkWell(
+                onTap: _pickPhoto,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (_newPhoto != null)
+                          Image.memory(_newPhoto!, fit: BoxFit.cover)
+                        else if ((widget.tractor?.imageUrl ?? '').isNotEmpty)
+                          TractorImage(imageUrl: widget.tractor!.imageUrl, iconSize: 56)
+                        else
+                          Container(
+                            color: AppColors.primarySoft,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(Icons.add_a_photo_outlined, size: 40, color: AppColors.primary),
+                                const SizedBox(height: 8),
+                                Text(
+                                  tr('add_photo', lang),
+                                  style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (_newPhoto != null || (widget.tractor?.imageUrl ?? '').isNotEmpty)
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: Pill(
+                              label: tr('change_photo', lang),
+                              icon: Icons.photo_camera_outlined,
+                              color: Colors.white,
+                              background: Colors.black.withValues(alpha: 0.55),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
             _Section(
               title: tr('tractor_details', lang),
               child: Column(
@@ -334,23 +427,6 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
                     ),
                   ),
                 ],
-              ),
-            ),
-            _Section(
-              title: tr('photo_url_optional', lang),
-              child: TextFormField(
-                controller: _imageController,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  hintText: 'https://…',
-                  prefixIcon: const Icon(Icons.image_outlined),
-                ),
-                validator: (v) {
-                  final value = (v ?? '').trim();
-                  if (value.isEmpty) return null;
-                  final uri = Uri.tryParse(value);
-                  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty ? null : tr('invalid_url', lang);
-                },
               ),
             ),
           ],
