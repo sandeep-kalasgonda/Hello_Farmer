@@ -24,6 +24,7 @@ import 'package:hello_farmer/screens/service_selection_screen.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/theme/map_style.dart';
 import 'package:hello_farmer/utils/translations.dart';
+import 'package:hello_farmer/utils/nearby.dart';
 import 'package:hello_farmer/widgets/app_drawer.dart';
 import 'package:hello_farmer/widgets/ui.dart';
 
@@ -137,31 +138,31 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   Map<String, double> _tractorDistances = {};
+  bool _nearbyOutsideRadius = false;
 
   void _updateNearbyTractors() {
     if (_currentPosition == null) return;
 
-    final tractorsWithDistance = _tractors.where((t) => t.isAvailable).map((tractor) {
-      final distance = Geolocator.distanceBetween(
-        _currentPosition!.latitude,
-        _currentPosition!.longitude,
-        tractor.location.latitude,
-        tractor.location.longitude,
-      );
-      return {'tractor': tractor, 'distance': distance};
-    }).toList();
-
-    tractorsWithDistance.sort((a, b) => (a['distance'] as double).compareTo(b['distance'] as double));
+    final distances = {
+      for (final t in _tractors)
+        t.id: Geolocator.distanceBetween(
+          _currentPosition!.latitude,
+          _currentPosition!.longitude,
+          t.location.latitude,
+          t.location.longitude,
+        ),
+    };
+    final nearby = nearestWithFallback(
+      _tractors.where((t) => t.isAvailable),
+      (t) => distances[t.id]!,
+      radiusMeters: AppConstants.searchRadiusMeters,
+      fallbackLimit: 5,
+    );
 
     setState(() {
-      _nearbyTractors = tractorsWithDistance
-          .where((e) => (e['distance'] as double) <= AppConstants.searchRadiusMeters)
-          .take(20)
-          .map((e) => e['tractor'] as Tractor)
-          .toList();
-      _tractorDistances = Map.fromEntries(
-        tractorsWithDistance.map((e) => MapEntry((e['tractor'] as Tractor).id, e['distance'] as double)),
-      );
+      _nearbyTractors = nearby.items;
+      _nearbyOutsideRadius = nearby.outsideRadius;
+      _tractorDistances = distances;
     });
   }
 
@@ -372,6 +373,14 @@ class _MyHomePageState extends State<MyHomePage> {
                             ),
                     ),
                     const SizedBox(height: 12),
+                    if (_nearbyOutsideRadius && _nearbyTractors.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          tr('showing_nearest_outside_radius', lang),
+                          style: const TextStyle(color: AppColors.warning, fontSize: 13, fontWeight: FontWeight.w500),
+                        ),
+                      ),
                     if (_nearbyTractors.isEmpty)
                       _buildEmptyState()
                     else

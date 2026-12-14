@@ -7,6 +7,7 @@ import 'package:hello_farmer/services/database.dart';
 import 'package:hello_farmer/services/language_service.dart';
 import 'package:hello_farmer/screens/tractor_detail_screen.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
+import 'package:hello_farmer/utils/nearby.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:hello_farmer/widgets/ui.dart';
 import 'package:provider/provider.dart';
@@ -92,11 +93,12 @@ class TractorListScreen extends StatelessWidget {
                       t.location.longitude,
                     );
 
-                final tractors = (snapshot.data ?? [])
-                    .where((t) => t.isAvailable && t.offers(serviceName))
-                    .where((t) => distanceTo(t) <= AppConstants.searchRadiusMeters)
-                    .toList()
-                  ..sort((a, b) => distanceTo(a).compareTo(distanceTo(b)));
+                final nearby = nearestWithFallback(
+                  (snapshot.data ?? []).where((t) => t.isAvailable && t.offers(serviceName)),
+                  distanceTo,
+                  radiusMeters: AppConstants.searchRadiusMeters,
+                );
+                final tractors = nearby.items;
 
                 if (tractors.isEmpty) {
                   return EmptyState(
@@ -111,6 +113,28 @@ class TractorListScreen extends StatelessWidget {
                   itemCount: tractors.length + 1,
                   itemBuilder: (context, index) {
                     if (index == 0) {
+                      if (nearby.outsideRadius) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.warningSoft,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.info_outline_rounded, color: AppColors.warning, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  tr('showing_nearest_outside_radius', lang),
+                                  style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w500),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12, left: 4),
                         child: Text(

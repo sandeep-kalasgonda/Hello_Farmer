@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:maps_toolkit/maps_toolkit.dart' as maps_toolkit;
 import 'package:hello_farmer/screens/tractor_list_screen.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/services/place_search_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:provider/provider.dart';
@@ -26,8 +27,11 @@ class FieldSelectionScreen extends StatefulWidget {
 
 class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
   final Completer<GoogleMapController> _controller = Completer();
+  final _searchController = TextEditingController();
   final List<LatLng> _polygonPoints = [];
   final List<Offset> _strokePoints = [];
+  List<PlaceResult> _placeResults = [];
+  bool _searching = false;
   double _areaInAcres = 0.0;
   double _estimatedHours = 0.0;
   bool _isDrawing = false;
@@ -44,8 +48,53 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
     _goToCurrentLocation();
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  /// Farms are often away from where the farmer is standing, so let them jump to a village.
+  Future<void> _searchPlace(String lang) async {
+    final query = _searchController.text.trim();
+    if (query.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searching = true;
+      _placeResults = [];
+    });
+    final results = await PlaceSearchService().search(query, language: lang);
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _placeResults = results;
+    });
+    if (results.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('location_not_found', lang))));
+    }
+  }
+
+  Future<void> _selectPlace(PlaceResult place) async {
+    setState(() {
+      _placeResults = [];
+      _searchController.text = place.name;
+    });
+    final controller = await _controller.future;
+    controller.animateCamera(CameraUpdate.newCameraPosition(CameraPosition(target: place.position, zoom: 16)));
+  }
+
+  /// Centre of the drawn field, used to find tractors near it.
+  LatLng get _fieldCenter {
+    final lat = _polygonPoints.map((p) => p.latitude).reduce((a, b) => a + b) / _polygonPoints.length;
+    final lng = _polygonPoints.map((p) => p.longitude).reduce((a, b) => a + b) / _polygonPoints.length;
+    return LatLng(lat, lng);
+  }
+
   Future<void> _goToCurrentLocation() async {
     try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) return;
       final position = await Geolocator.getCurrentPosition();
       final controller = await _controller.future;
       controller.animateCamera(
@@ -263,6 +312,47 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    TextField(
+                      controller: _searchController,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchPlace(lang),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: tr('search_farm_location', lang),
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _searching
+                            ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                              )
+                            : IconButton(
+                                icon: const Icon(Icons.arrow_forward_rounded),
+                                onPressed: () => _searchPlace(lang),
+                              ),
+                      ),
+                    ),
+                    if (_placeResults.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: ListView(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.only(top: 4),
+                          children: [
+                            for (final place in _placeResults)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.place_outlined, color: AppColors.primary),
+                                title: Text(place.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                subtitle: place.detail.isEmpty
+                                    ? null
+                                    : Text(place.detail, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                onTap: () => _selectPlace(place),
+                              ),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
                       child: SegmentedButton<bool>(
@@ -381,24 +471,28 @@ class _FieldSelectionScreenState extends State<FieldSelectionScreen> {
                       serviceName: widget.serviceName,
                       fieldArea: _areaInAcres,
                       estimatedHours: _estimatedHours,
-                      fieldLocation: _polygonPoints.isNotEmpty
-                          ? _polygonPoints.first
-                          : const LatLng(0, 0),
+                      fieldLocation: _fieldCenter,
                     ),
                   ),
                 ),
                 child: Text(
-                  'Find Tractors (${_estimatedHours.toStringAsFixed(1)}h needed)',
+                  '${tr('find_tractors', lang)} (${_estimatedHours.toStringAsFixed(1)} ${tr('hours', lang)})',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _goToCurrentLocation,
-        backgroundColor: Colors.white,
-        child: const Icon(Icons.my_location, color: Colors.black),
+      floatingActionButton: Padding(
+        // Sit above the full-width Find Tractors button once it appears.
+        padding: EdgeInsets.only(bottom: _areaInAcres > 0 ? 64 : 0),
+        child: FloatingActionButton(
+          onPressed: _goToCurrentLocation,
+          tooltip: tr('my_location', lang),
+          backgroundColor: AppColors.surface,
+          foregroundColor: AppColors.primary,
+          child: const Icon(Icons.my_location_rounded),
+        ),
       ),
     );
   }
