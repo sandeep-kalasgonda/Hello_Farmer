@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hello_farmer/services/auth_service.dart';
 import 'package:hello_farmer/services/language_service.dart';
@@ -5,6 +6,7 @@ import 'package:hello_farmer/screens/phone_login_screen.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/utils/translations.dart';
 import 'package:hello_farmer/widgets/auth_layout.dart';
+import 'package:hello_farmer/widgets/ui.dart';
 import 'package:provider/provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -51,6 +53,60 @@ class _LoginScreenState extends State<LoginScreen> {
         loading = false;
       });
     }
+  }
+
+  void _showPhoneComingSoon(String lang) {
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                child: const Icon(Icons.sms_outlined, color: AppColors.warning, size: 28),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                tr('phone_coming_soon_title', lang),
+                style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                tr('phone_coming_soon_message', lang),
+                style: const TextStyle(color: AppColors.inkMuted, fontSize: 15, height: 1.4),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: Text(tr('got_it', lang)),
+                ),
+              ),
+              // Developers can still reach the OTP screen with Firebase test numbers.
+              if (kDebugMode)
+                Center(
+                  child: TextButton(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PhoneLoginScreen()));
+                    },
+                    child: const Text('Open anyway (debug only)'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -116,11 +172,22 @@ class _LoginScreenState extends State<LoginScreen> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: loading
-                    ? null
-                    : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PhoneLoginScreen())),
-                icon: const Icon(Icons.phone_android_rounded, color: AppColors.primary),
-                label: Text(tr('continue_phone', lang)),
+                onPressed: loading ? null : () => _showPhoneComingSoon(lang),
+                icon: const Icon(Icons.phone_android_rounded, color: AppColors.inkFaint),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        tr('continue_phone', lang),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.inkMuted),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Pill(label: tr('coming_soon', lang), color: AppColors.warning, background: AppColors.accentSoft),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 12),
