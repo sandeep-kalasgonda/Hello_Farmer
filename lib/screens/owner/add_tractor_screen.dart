@@ -6,12 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:hello_farmer/constants/app_constants.dart';
 import 'package:hello_farmer/models/tractor.dart';
 import 'package:hello_farmer/services/language_service.dart';
+import 'package:hello_farmer/services/place_search_service.dart';
 import 'package:hello_farmer/services/tractor_photo_service.dart';
 import 'package:hello_farmer/theme/app_theme.dart';
 import 'package:hello_farmer/theme/map_style.dart';
@@ -51,6 +51,7 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
   LatLng? _selectedLocation;
   bool _saving = false;
   bool _searching = false;
+  List<PlaceResult> _placeResults = [];
   Uint8List? _newPhoto;
 
   bool get _isEditing => widget.tractor != null;
@@ -103,6 +104,11 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
 
   Future<void> _useCurrentLocation() async {
     try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+        throw Exception('Location permission denied');
+      }
       final position = await Geolocator.getCurrentPosition();
       if (mounted) await _moveTo(LatLng(position.latitude, position.longitude));
     } catch (_) {
@@ -114,20 +120,25 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
     final query = _searchController.text.trim();
     if (query.isEmpty) return;
     FocusScope.of(context).unfocus();
-    setState(() => _searching = true);
-    try {
-      final results = await locationFromAddress(query);
-      if (!mounted) return;
-      if (results.isEmpty) {
-        _showError(tr('location_not_found', _lang));
-      } else {
-        await _moveTo(LatLng(results.first.latitude, results.first.longitude));
-      }
-    } catch (_) {
-      if (mounted) _showError(tr('location_not_found', _lang));
-    } finally {
-      if (mounted) setState(() => _searching = false);
-    }
+    setState(() {
+      _searching = true;
+      _placeResults = [];
+    });
+    final results = await PlaceSearchService().search(query, language: _lang);
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _placeResults = results;
+    });
+    if (results.isEmpty) _showError(tr('location_not_found', _lang));
+  }
+
+  Future<void> _selectPlace(PlaceResult place) async {
+    setState(() {
+      _placeResults = [];
+      _searchController.text = place.name;
+    });
+    await _moveTo(place.position);
   }
 
   Future<void> _pickPhoto() async {
@@ -379,6 +390,29 @@ class _AddTractorScreenState extends State<AddTractorScreen> {
                           : IconButton(icon: const Icon(Icons.arrow_forward_rounded), onPressed: _searchLocation),
                     ),
                   ),
+                  if (_placeResults.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: AppColors.outline),
+                      ),
+                      child: Column(
+                        children: [
+                          for (final place in _placeResults)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.place_outlined, color: AppColors.primary),
+                              title: Text(place.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              subtitle: place.detail.isEmpty
+                                  ? null
+                                  : Text(place.detail, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              onTap: () => _selectPlace(place),
+                            ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(AppRadius.md),

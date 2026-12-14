@@ -141,7 +141,7 @@ class _MyHomePageState extends State<MyHomePage> {
   void _updateNearbyTractors() {
     if (_currentPosition == null) return;
 
-    final tractorsWithDistance = _tractors.map((tractor) {
+    final tractorsWithDistance = _tractors.where((t) => t.isAvailable).map((tractor) {
       final distance = Geolocator.distanceBetween(
         _currentPosition!.latitude,
         _currentPosition!.longitude,
@@ -156,7 +156,7 @@ class _MyHomePageState extends State<MyHomePage> {
     setState(() {
       _nearbyTractors = tractorsWithDistance
           .where((e) => (e['distance'] as double) <= AppConstants.searchRadiusMeters)
-          .take(5)
+          .take(20)
           .map((e) => e['tractor'] as Tractor)
           .toList();
       _tractorDistances = Map.fromEntries(
@@ -195,7 +195,7 @@ class _MyHomePageState extends State<MyHomePage> {
           StreamBuilder<List<Tractor>>(
             stream: _db.tractors,
             builder: (context, snapshot) {
-              if (snapshot.hasData) {
+              if (snapshot.hasData && !identical(snapshot.data, _tractors)) {
                 _tractors = snapshot.data!;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   _updateNearbyTractors();

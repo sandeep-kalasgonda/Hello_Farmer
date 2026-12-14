@@ -38,16 +38,17 @@ class DatabaseService {
     return tractorCollection.snapshots().map(_tractorListFromSnapshot);
   }
 
-  // Helper to convert snapshot to a list of Tractors
+  // One malformed tractor doc shouldn't hide every other tractor.
   List<Tractor> _tractorListFromSnapshot(QuerySnapshot snapshot) {
-    try {
-      return snapshot.docs.map((doc) {
-        return Tractor.fromFirestore(doc);
-      }).toList();
-    } catch (e) {
-      debugPrint("Error mapping tractors: $e");
-      return [];
+    final tractors = <Tractor>[];
+    for (final doc in snapshot.docs) {
+      try {
+        tractors.add(Tractor.fromFirestore(doc));
+      } catch (e) {
+        debugPrint("Skipping tractor ${doc.id}: $e");
+      }
     }
+    return tractors;
   }
 
   // --- Booking Methods ---

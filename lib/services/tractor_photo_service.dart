@@ -35,11 +35,19 @@ class TractorPhotoService {
     return '$scheme${ref.id}';
   }
 
+  /// Failed or missing loads aren't cached, so the photo is retried next time.
   Future<Uint8List?> load(String imageUrl) {
-    return _cache.putIfAbsent(imageUrl, () async {
-      final doc = await _photos.doc(imageUrl.substring(scheme.length)).get();
-      return (doc.data()?['data'] as Blob?)?.bytes;
-    });
+    return _cache[imageUrl] ??= _photos.doc(imageUrl.substring(scheme.length)).get().then(
+      (doc) {
+        final bytes = (doc.data()?['data'] as Blob?)?.bytes;
+        if (bytes == null) _cache.remove(imageUrl);
+        return bytes;
+      },
+      onError: (Object _) {
+        _cache.remove(imageUrl);
+        return null;
+      },
+    );
   }
 
   Future<void> delete(String imageUrl) async {
