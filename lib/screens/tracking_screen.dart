@@ -41,8 +41,7 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
   static const _rerouteMeters = 300.0;
 
   final Completer<GoogleMapController> _controller = Completer();
-  late final AnimationController _animation = AnimationController(duration: const Duration(seconds: 2), vsync: this)
-    ..addListener(_onAnimationTick);
+  late final AnimationController _animation;
   StreamSubscription<DocumentSnapshot>? _subscription;
   Timer? _clock;
 
@@ -67,6 +66,7 @@ class _TrackingScreenState extends State<TrackingScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
+    _animation = AnimationController(duration: const Duration(seconds: 2), vsync: this)..addListener(_onAnimationTick);
     _createTractorIcon();
     _fetchOtherUser();
     _listenToTractorLocation();
